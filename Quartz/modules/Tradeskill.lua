@@ -32,49 +32,41 @@ local unpack, tonumber, format = unpack, tonumber, format
 
 local getOptions
 
-local castBar, castBarText, castBarTimeText, castBarIcon, castBarSpark, castBarParent
+local castBar, castBarText, castBarTimeText, castBarSpark, castBarParent
 
-local repeattimes, castname, duration, totaltime, starttime, casting, bail
+local repeattimes, castname, duration, totaltime, starttime, casting, line, completedLine
 local completedcasts = 0
 local restartdelay = 1
 
+local function ClearMerge()
+	castname, repeattimes, casting, line, completedLine = nil, nil, nil, nil, nil
+	completedcasts = 0
+	castBarParent:SetScript("OnUpdate", castBarParent.OnUpdate)
+	castBar:SetMinMaxValues(0, 1)
+end
+
 local function tradeskillOnUpdate()
-	local currentTime = GetTime()
-	if casting then
-		local elapsed = duration * completedcasts + currentTime - starttime
-		castBar:SetValue(elapsed)
-		
-		local perc = (currentTime - starttime) / duration
-		castBarSpark:ClearAllPoints()
-		castBarSpark:SetPoint("CENTER", castBar, "LEFT", perc * Player.db.profile.w, 0)
-		
-		if Player.db.profile.hidecasttime then
-			castBarTimeText:SetFormattedText(TimeFmt(totaltime - elapsed))
-		else
-			castBarTimeText:SetFormattedText("%s / %s", format(TimeFmt(totaltime - elapsed)), format(TimeFmt(totaltime)))
-		end
+	local now = GetTime()
+	if completedcasts >= repeattimes or now > starttime + duration + restartdelay then
+		local complete = completedcasts >= repeattimes
+		ClearMerge()
+		castBarParent.casting, castBarParent.channeling = nil, nil
+		castBarParent.fadeOut, castBarParent.stopTime = true, now
+		castBar:SetValue(1)
+		castBar:SetStatusBarColor(unpack(complete and Quartz3.db.profile.completecolor or Quartz3.db.profile.failcolor))
+		castBarTimeText:SetText("")
+		castBarSpark:Hide()
+		return
+	end
+	local elapsed = completedcasts * duration
+	if casting then elapsed = elapsed + math.min(duration, math.max(0, now - starttime)) end
+	castBar:SetValue(elapsed)
+	castBarSpark:ClearAllPoints()
+	castBarSpark:SetPoint("CENTER", castBar, "LEFT", castBar:GetWidth() * elapsed / totaltime, 0)
+	if Player.db.profile.hidecasttime then
+		castBarTimeText:SetFormattedText(TimeFmt(totaltime - elapsed))
 	else
-		if (starttime + duration + restartdelay < currentTime) or (completedcasts >= repeattimes) or bail or completedcasts == 0 then
-			Player.Bar.fadeOut = true
-			Player.Bar.stopTime = currentTime
-			castBar:SetValue(duration * repeattimes)
-			castBarTimeText:SetText("")
-			castBarSpark:Hide()
-			castBarParent:SetScript("OnUpdate", Player.Bar.OnUpdate)
-			castBar:SetMinMaxValues(0, 1)
-		else
-			local elapsed = duration * completedcasts
-			castBar:SetValue(elapsed)
-			
-			castBarSpark:ClearAllPoints()
-			castBarSpark:SetPoint("CENTER", castBar, "LEFT", Player.db.profile.w, 0)
-			
-			if Player.db.profile.hidecasttime then
-				castBarTimeText:SetFormattedText(TimeFmt(totaltime - elapsed))
-			else
-				castBarTimeText:SetFormattedText("%s / %s", format(TimeFmt(totaltime - elapsed)), format(TimeFmt(totaltime)))
-			end
-		end
+		castBarTimeText:SetFormattedText("%s / %s", format(TimeFmt(totaltime - elapsed)), format(TimeFmt(totaltime)))
 	end
 end
 
@@ -85,75 +77,63 @@ end
 
 
 function Tradeskill:OnEnable()
+	self:ApplySettings()
 	self:RawHook(Player, "UNIT_SPELLCAST_START")
 	self:RegisterEvent("UNIT_SPELLCAST_STOP")
 	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 	self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-	self:Hook("DoTradeSkill", true)
+	self:RegisterEvent("UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED")
+	if DoTradeSkill then self:SecureHook("DoTradeSkill") end
 end
 
-function Tradeskill:UNIT_SPELLCAST_START(object, event, unit)
-	if unit ~= "player" then
-		return self.hooks[object].UNIT_SPELLCAST_START(object, event, unit)
-	end
-	local spell, _, displayName, icon, startTime, endTime, isTradeskill = UnitCastingInfo(unit)
-	if isTradeskill then
-		repeattimes = repeattimes or 1
-		duration = (endTime - startTime) / 1000
-		totaltime = duration * (repeattimes or 1)
-		starttime = GetTime()
-		casting = true
-		Player.Bar.fadeOut = nil
-		castname = spell
-		bail = nil
-		Player.Bar.endTime = nil
-		
-		castBar:SetStatusBarColor(unpack(Quartz3.db.profile.castingcolor))
-		castBar:SetMinMaxValues(0, totaltime)
-		
-		castBar:SetValue(0)
-		castBarParent:Show()
-		castBarParent:SetScript("OnUpdate", tradeskillOnUpdate)
-		castBarParent:SetAlpha(Player.db.profile.alpha)
-		
-		local numleft = repeattimes - completedcasts
-		if numleft <= 1 then
-			castBarText:SetText(displayName)
-		else
-			castBarText:SetFormattedText("%s (%s)", displayName, numleft)
-		end
-		castBarSpark:Show()
-		castBarIcon:SetTexture(icon)
-	else
-		castBar:SetMinMaxValues(0, 1)
-		return self.hooks[object].UNIT_SPELLCAST_START(object, event, unit)
-	end
+function Tradeskill:StopMerge()
+	if castname then ClearMerge() end
+	repeattimes = nil
 end
+Tradeskill.OnDisable = Tradeskill.StopMerge
 
-function Tradeskill:UNIT_SPELLCAST_STOP(event, unit)
-	if unit ~= "player" then
+function Tradeskill:UNIT_SPELLCAST_START(object, bar, unit)
+	self.hooks[object].UNIT_SPELLCAST_START(object, bar, unit)
+	if unit ~= "player" or not bar.isTradeSkill or not bar.casting or not repeattimes or repeattimes < 2 then
+		if castname then ClearMerge() end
+		repeattimes = nil
 		return
 	end
-	casting = false
+	if castname and castname ~= bar.spell then return ClearMerge() end
+	castname, line, completedLine = bar.spell, bar.castID, nil
+	starttime = bar.startTime
+	duration = bar.endTime - starttime
+	totaltime = duration * repeattimes
+	casting = true
+	castBar:SetMinMaxValues(0, totaltime)
+	castBar:SetValue(duration * completedcasts)
+	castBarParent:SetScript("OnUpdate", tradeskillOnUpdate)
+	local numleft = repeattimes - completedcasts
+	if numleft > 1 then castBarText:SetFormattedText("%s (%d)", castname, numleft) end
 end
 
-function Tradeskill:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell)
-	if unit ~= "player" then
-		return
-	end
-	if castname == spell then
+local function MatchesRecipe(unit, spell, castID)
+	return castname and unit == "player" and (not spell or spell == castname)
+		and (not line or not castID or line == 0 or castID == 0 or line == castID)
+end
+
+function Tradeskill:UNIT_SPELLCAST_STOP(event, unit, spell, _, castID)
+	if MatchesRecipe(unit, spell, castID) then casting = false end
+end
+
+function Tradeskill:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell, _, castID)
+	if not completedLine and MatchesRecipe(unit, spell, castID) then
 		completedcasts = completedcasts + 1
+		completedLine, casting = true, false
 	end
 end
 
-function Tradeskill:UNIT_SPELLCAST_INTERRUPTED(event, unit)
-	if unit ~= "player" then
-		return
-	end
-	bail = true
+function Tradeskill:UNIT_SPELLCAST_INTERRUPTED(event, unit, spell, _, castID)
+	if MatchesRecipe(unit, spell, castID) then ClearMerge() end
 end
 
 function Tradeskill:DoTradeSkill(index, num)
+	if castname then ClearMerge() end
 	completedcasts = 0
 	repeattimes = tonumber(num) or 1
 end
@@ -163,8 +143,8 @@ function Tradeskill:ApplySettings()
 	castBar = Player.Bar.Bar
 	castBarText = Player.Bar.Text
 	castBarTimeText = Player.Bar.TimeText
-	castBarIcon = Player.Bar.Icon
 	castBarSpark = Player.Bar.Spark
+	if castname then castBar:SetMinMaxValues(0, totaltime) end
 end
 
 do

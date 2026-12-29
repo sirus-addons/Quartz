@@ -83,6 +83,8 @@ function GCD:OnEnable()
 	--self:RegisterEvent("UNIT_SPELLCAST_SENT","CheckGCD")
 	self:RegisterEvent("UNIT_SPELLCAST_START","CheckGCD")
 	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED","CheckGCD")
+	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START","CheckGCD")
+	self:RegisterEvent("SPELL_UPDATE_COOLDOWN","CheckGCD")
 	if not gcdbar then
 		gcdbar = CreateFrame("Frame", "Quartz3GCDBar", UIParent)
 		gcdbar:SetFrameStrata("HIGH")
@@ -92,7 +94,7 @@ function GCD:OnEnable()
 		gcdbar:RegisterForDrag("LeftButton")
 		gcdbar:SetClampedToScreen(true)
 		
-		gcdspark = gcdbar:CreateTexture(nil, "DIALOG")
+		gcdspark = gcdbar:CreateTexture(nil, "ARTWORK")
 		gcdbar:Hide()
 	end
 	self:ApplySettings()
@@ -102,14 +104,14 @@ function GCD:OnDisable()
 	gcdbar:Hide()
 end
 
-function GCD:CheckGCD(event, unit, spell)
-	if unit == "player" then
-		local start, dur = GetSpellCooldown(spell)
-		if dur and dur > 0 and dur <= 1.5 then
-			starttime = start
-			duration = dur
-			gcdbar:Show()
-		end
+function GCD:CheckGCD(event, unit, spell, _, _, spellID)
+	if event ~= "SPELL_UPDATE_COOLDOWN" and unit ~= "player" and unit ~= "vehicle" then return end
+	local start, dur = GetSpellCooldown(61304)
+	if (not dur or dur == 0) and (spellID or spell) then start, dur = GetSpellCooldown(spellID or spell) end
+	if start and dur and dur > 0 and dur <= 1.5 and start + dur > GetTime() then
+		starttime, duration = start, dur
+		gcdbar:Show()
+		OnUpdate()
 	end
 end
 
@@ -118,7 +120,7 @@ function GCD:ApplySettings()
 	if gcdbar and self:IsEnabled() then
 		gcdbar:ClearAllPoints()
 		gcdbar:SetHeight(db.gcdheight)
-		gcdbar_width = Player.Bar:GetWidth() - 8
+		gcdbar_width = Player.db.profile.w
 		gcdbar:SetWidth(gcdbar_width)
 		gcdbar:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
 		gcdbar:SetBackdropColor(0,0,0)

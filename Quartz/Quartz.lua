@@ -23,7 +23,6 @@ local db
 
 ----------------------------
 -- Upvalues
--- GLOBALS: LibStub, QuartzDB
 local type, pairs, tonumber = type, pairs, tonumber
 
 local defaults = {
@@ -62,14 +61,6 @@ function Quartz3:OnInitialize()
 end
 
 function Quartz3:OnEnable()
-	if QuartzDB then
-		QuartzDB = nil
-		LibStub("AceTimer-3.0").ScheduleTimer(self, function()
-			self:Print(L["Congratulations! You've just upgraded Quartz from the old Ace2-based version to the new Ace3 version!"])
-			self:Print(L["Sadly, this also means your configuration was lost. You'll have to reconfigure Quartz using the new options integrated into the Interface Options Panel, quickly accessible with /quartz"])
-			self:Print(L["Sorry for the inconvenience, and thanks for using Quartz!"])
-		end, 1)
-	end
 	self.db.RegisterCallback(self, "OnProfileChanged", "ApplySettings")
 	self.db.RegisterCallback(self, "OnProfileCopied", "ApplySettings")
 	self.db.RegisterCallback(self, "OnProfileReset", "ApplySettings")
@@ -161,12 +152,12 @@ function Quartz3:ShowUnlockDialog()
 		header:SetWidth(256); header:SetHeight(64)
 		header:SetPoint("TOP", 0, 12)
 
-		local title = f:CreateFontString("ARTWORK")
+		local title = f:CreateFontString(nil, "ARTWORK")
 		title:SetFontObject("GameFontNormal")
 		title:SetPoint("TOP", header, "TOP", 0, -14)
 		title:SetText(L["Quartz3"])
 
-		local desc = f:CreateFontString("ARTWORK")
+		local desc = f:CreateFontString(nil, "ARTWORK")
 		desc:SetFontObject("GameFontHighlight")
 		desc:SetJustifyV("TOP")
 		desc:SetJustifyH("LEFT")
@@ -174,8 +165,8 @@ function Quartz3:ShowUnlockDialog()
 		desc:SetPoint("BOTTOMRIGHT", -18, 48)
 		desc:SetText(L["Bars unlocked. Move them now and click Lock when you are done."])
 
-		local lockBars = CreateFrame("CheckButton", "Quartz3UnlockDialogLock", f, "OptionsButtonTemplate")
-		getglobal(lockBars:GetName() .. "Text"):SetText(L["Lock"])
+		local lockBars = CreateFrame("Button", "Quartz3UnlockDialogLock", f, "OptionsButtonTemplate")
+		lockBars:SetText(L["Lock"])
 
 		lockBars:SetScript("OnClick", function(self)
 			Quartz3:Lock()
@@ -197,8 +188,12 @@ local copyExclude = {
 
 function Quartz3:CopySettings(from, to)
 	for k,v in pairs(from) do
-		if to[k] and not copyExclude[k] and type(v) ~= "table" then
-			to[k] = v
+		if to[k] ~= nil and not copyExclude[k] then
+			if type(v) == "table" and type(to[k]) == "table" then
+				self:CopySettings(v, to[k])
+			elseif type(v) ~= "table" then
+				to[k] = v
+			end
 		end
 	end
 end
@@ -224,7 +219,7 @@ function Quartz3:Merge(source, target)
 	for k,v in pairs(source) do
 		if type(v) == "table" then
 			target[k] = self:Merge(v, target[k])
-		elseif not target[k] then
+		elseif target[k] == nil then
 			target[k] = v
 		end
 	end
@@ -254,16 +249,16 @@ do
 	}
 	function Quartz3.Util.ConvertRankToRomanNumeral(rank, style)
 		local mask, arg = nil, nil
-		local number = tonumber(rank:match(L["Rank (%d+)"]))
+		local number = tonumber(tostring(rank):match(L["Rank (%d+)"]))
 		if number and number > 0 then
 			if style == "number" then
 				mask, arg = "%s %d", number
 			elseif style == "full" then
 				mask, arg = "%s (%s)", rank
 			elseif style == "roman" then
-				mask, arg = "%s %s", numerals[number]
+				mask, arg = "%s %s", numerals[number] or tostring(number)
 			else -- full roman
-				mask, arg = "%s (%s)", L["Rank %s"]:format(numerals[number])
+				mask, arg = "%s (%s)", L["Rank %s"]:format(numerals[number] or tostring(number))
 			end
 		end
 		return mask, arg

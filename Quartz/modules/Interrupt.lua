@@ -53,12 +53,14 @@ function Interrupt:ApplySettings()
 	db = self.db.profile
 end
 
-function Interrupt:COMBAT_LOG_EVENT_UNFILTERED(event, timestamp, combatEvent, _, sourceName, _, _, _, destFlags)
-	if combatEvent == "SPELL_INTERRUPT" and destFlags == 0x511 then
-		Player.Bar.Text:SetFormattedText(L["INTERRUPTED (%s)"], (sourceName or UNKNOWN):upper())
-		Player.Bar.Bar:SetStatusBarColor(unpack(db.interruptcolor))
-		Player.Bar.stopTime = GetTime()
-	end
+function Interrupt:COMBAT_LOG_EVENT_UNFILTERED(event, timestamp, combatEvent, _, _, sourceName, _, _, destID, _, _, _, _, _, _, _, interruptedSpell)
+	if combatEvent ~= "SPELL_INTERRUPT" or not Quartz3:GetModuleEnabled("Player") then return end
+	local bar = Player.Bar
+	if destID ~= UnitGUID(bar.unit) or not bar:IsShown() or not bar.spell or (interruptedSpell and interruptedSpell ~= bar.spell) then return end
+	bar:UNIT_SPELLCAST_INTERRUPTED("UNIT_SPELLCAST_INTERRUPTED", "player", interruptedSpell)
+	bar.Text:SetFormattedText(L["INTERRUPTED (%s)"], strupper(sourceName or UNKNOWN))
+	bar.Bar:SetStatusBarColor(unpack(db.interruptcolor))
+	bar.stopTime = GetTime()
 end
 
 do

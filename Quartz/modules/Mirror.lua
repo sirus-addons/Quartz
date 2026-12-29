@@ -164,8 +164,9 @@ end})
 local mirrorOnUpdate, fakeOnUpdate
 do
 	function mirrorOnUpdate(frame)
-		local progress = GetMirrorTimerProgress(frame.mode) / 1000
-		progress = progress > frame.duration and frame.duration or progress
+		local progress = GetMirrorTimerProgress(frame.mode)
+		if not progress then return Mirror:UpdateBars() end
+		progress = math.max(0, math.min(progress / 1000, frame.duration))
 		frame:SetValue(progress)
 		frame.TimeText:SetFormattedText(TimeFmt(progress))
 	end
@@ -181,7 +182,7 @@ do
 			end
 		end
 
-		if currentTime > endTime then
+		if currentTime >= endTime then
 			Mirror:UpdateBars()
 		else
 			local remaining = currentTime - frame.startTime
@@ -193,6 +194,7 @@ end
 
 local mirrorbars = setmetatable({}, {
 	__index = function(t,k)
+		if k == nil then return end
 		local bar = CreateFrame("StatusBar", nil, UIParent)
 		t[k] = bar
 		bar:SetFrameStrata("MEDIUM")
@@ -222,6 +224,7 @@ function Mirror:OnInitialize()
 end
 
 function Mirror:OnEnable()
+	self:RegisterEvent("PLAYER_ENTERING_WORLD", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_PAUSE", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_START", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_STOP", "UpdateBars")
@@ -235,7 +238,7 @@ function Mirror:OnEnable()
 	self:RegisterEvent("LFG_PROPOSAL_FAILED", "LFG_PROPOSAL_End")
 	self:RegisterEvent("LFG_PROPOSAL_SUCCEEDED", "LFG_PROPOSAL_End")
 	self:SecureHook("StaticPopup_Show", "UpdateBars")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
 		if mtype == "statusbar" then
 			for i, v in pairs(mirrorbars) do
 				v:SetStatusBarTexture(media:Fetch("statusbar", override))
@@ -243,10 +246,10 @@ function Mirror:OnEnable()
 		end
 	end)
 
-	media.RegisterCallback(self, "LibSharedMedia_Registered", function(mtype, key)
-		if mtype == "statusbar" and key == self.config.mirrortexture then
+	media.RegisterCallback(self, "LibSharedMedia_Registered", function(_, mtype, key)
+		if mtype == "statusbar" and key == db.mirrortexture then
 			for i, v in pairs(mirrorbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.mirrortexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", db.mirrortexture))
 			end
 		end
 	end)
@@ -265,11 +268,11 @@ function Mirror:OnDisable()
 		v:SetScript("OnUpdate", nil)
 	end
 
-	for i = 1, 3 do
-		_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_PAUSE")
-		_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_STOP")
+	if self.updateMirrorBar then
+		self:CancelTimer(self.updateMirrorBar, true)
+		self.updateMirrorBar = nil
 	end
-	UIParent:RegisterEvent("MIRROR_TIMER_START")
+	Quartz3:HideBlizzardTimers(false)
 
 	media.UnregisterCallback(self, "LibSharedMedia_SetGlobal")
 	media.UnregisterCallback(self, "LibSharedMedia_Registered")
@@ -351,10 +354,10 @@ do
 		if db.showmirror then
 			for i = 1, MIRRORTIMER_NUMTIMERS do
 				local timer, value, maxvalue, scale, paused, label = GetMirrorTimerInfo(i)
-				if timer ~= "UNKNOWN" then
+				if timer and timer ~= "UNKNOWN" and maxvalue and maxvalue > 0 then
 					local t = new()
 					tmp[#tmp+1] = t
-					t.name = label
+					t.name = label or timer
 					t.texture = icons[timer]
 					t.mode = timer
 					t.duration = maxvalue / 1000
@@ -391,7 +394,7 @@ do
 				
 				--special case for a timered rez
 				if which == "RESURRECT_NO_SICKNESS" then
-					if timeleft > 60 then
+					if timeleft and timeleft > 60 then
 						name = nil
 					end
 				end
@@ -402,9 +405,9 @@ do
 					t.name = name
 					t.texture = icons[which]
 					t.mode = which
-					local timeout = StaticPopupDialogs[which].timeout
+					local timeout = StaticPopupDialogs[which] and StaticPopupDialogs[which].timeout
 					if not timeout or timeout == 0 then
-						timeout = timeoutoverrides[which]
+						timeout = timeoutoverrides[which] or timeleft
 					end
 					t.startTime = currentTime - (timeout - timeleft)
 					t.endTime = currentTime + timeleft
@@ -417,10 +420,7 @@ do
 		local external = Mirror.ExternalTimers
 		for name, v in pairs(external) do
 			local endTime = v.endTime
-			if not v.startTime or not endTime then
-				error("bad custom table")
-			end
-			if endTime > currentTime then
+			if type(v.startTime) == "number" and type(endTime) == "number" and endTime > currentTime and endTime > v.startTime then
 				local t = new()
 				tmp[#tmp+1] = t
 				t.name = name
@@ -468,16 +468,17 @@ do
 				bar.duration = duration
 				bar:Show()
 				bar:SetScript("OnUpdate", mirrorOnUpdate)
-				bar:SetStatusBarColor(unpack(db[v.mode]))
+				bar:SetStatusBarColor(unpack(type(db[v.mode]) == "table" and db[v.mode] or db.BREATH))
 			end
 		end
 		for i = maxindex+1, #mirrorbars do
 			mirrorbars[i]:Hide()
+			mirrorbars[i]:SetScript("OnUpdate", nil)
 		end
 	end
 	
 	function Mirror:UpdateBars()
-		if not self.updateMirrorBar then
+		if self:IsEnabled() and not self.updateMirrorBar then
 			self.updateMirrorBar = self:ScheduleTimer(update, 0) -- API funcs dont return helpful crap until after the event.
 		end
 	end
@@ -506,7 +507,7 @@ function Mirror:LFG_PROPOSAL_End(event, msg)
 end
 function Mirror:READY_CHECK(event, msg, duration)
 	readycheckshowbase = GetTime()
-	readycheckshowduration = duration
+	readycheckshowduration = tonumber(duration) or timeoutoverrides.READYCHECK
 	self:UpdateBars()
 end
 function Mirror:READY_CHECK_FINISHED(event, msg)
@@ -700,19 +701,7 @@ do
 			for i, v in pairs(mirrorbars) do
 				direction = apply(i, v, db, direction)
 			end
-			if db.hideblizzmirrors then
-				for i = 1, 3 do
-					_G["MirrorTimer"..i]:UnregisterAllEvents()
-					_G["MirrorTimer"..i]:Hide()
-				end
-				UIParent:UnregisterEvent("MIRROR_TIMER_START")
-			else
-				for i = 1, 3 do
-					_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_PAUSE")
-					_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_STOP")
-				end
-				UIParent:RegisterEvent("MIRROR_TIMER_START")
-			end
+			Quartz3:HideBlizzardTimers(db.hideblizzmirrors)
 			db.RESURRECT_NO_TIMER = db.RESURRECT_NO_SICKNESS
 			self:UpdateBars()
 		end

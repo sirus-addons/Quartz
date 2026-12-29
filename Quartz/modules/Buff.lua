@@ -116,7 +116,7 @@ do
 	function OnUpdate(frame)
 		local currentTime = GetTime()
 		local endTime = frame.endTime
-		if currentTime > endTime then
+		if currentTime >= endTime then
 			Buff:UpdateBars()
 		else
 			local remaining = (currentTime - frame.startTime)
@@ -146,7 +146,7 @@ local framefactory = {
 		bar:SetBackdropColor(0,0,0)
 		bar.text = bar:CreateFontString(nil, "OVERLAY")
 		bar.timetext = bar:CreateFontString(nil, "OVERLAY")
-		bar.icon = bar:CreateTexture(nil, "DIALOG")
+		bar.icon = bar:CreateTexture(nil, "ARTWORK")
 		if k == 1 then
 			bar:SetMovable(true)
 			bar:RegisterForDrag("LeftButton")
@@ -782,7 +782,7 @@ function Buff:OnEnable()
 	self:RegisterEvent("UNIT_AURA")
 	self:RegisterEvent("PLAYER_TARGET_CHANGED", "UpdateBars")
 	self:RegisterEvent("PLAYER_FOCUS_CHANGED", "UpdateBars")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
 		if mtype == "statusbar" then
 			for i, v in pairs(targetbars) do
 				v:SetStatusBarTexture(media:Fetch("statusbar", override))
@@ -793,13 +793,13 @@ function Buff:OnEnable()
 		end
 	end)
 
-	media.RegisterCallback(self, "LibSharedMedia_Registered", function(mtype, key)
-		if mtype == "statusbar" and key == self.config.bufftexture then
+	media.RegisterCallback(self, "LibSharedMedia_Registered", function(_, mtype, key)
+		if mtype == "statusbar" and key == db.bufftexture then
 			for i, v in pairs(targetbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.bufftexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", db.bufftexture))
 			end
 			for i, v in pairs(focusbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.bufftexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", db.bufftexture))
 			end
 		end
 	end)
@@ -808,6 +808,10 @@ function Buff:OnEnable()
 end
 
 function Buff:OnDisable()
+	if self.autoUpdateTimer then
+		self:CancelTimer(self.autoUpdateTimer, true)
+		self.autoUpdateTimer = nil
+	end
 	targetbars[1].Hide = nil
 	targetbars[1]:EnableMouse(false)
 	targetbars[1]:SetScript("OnDragStart", nil)
@@ -829,7 +833,7 @@ function Buff:OnDisable()
 end
 
 function Buff:UNIT_AURA(event, unit)
-	if unit == "target" then
+	if unit == "target" or (unit and UnitIsUnit("target", unit)) then
 		self:UpdateTargetBars()
 	end
 	if unit == "focus" or (unit and UnitIsUnit("focus", unit)) then
@@ -895,11 +899,11 @@ do
 			if db.targetbuffs then
 				for i = 1, 255 do
 					local name, rank, texture, applications, _, duration, expirationTime, caster = UnitBuff("target", i)
-					local remaining = expirationTime and (expirationTime - GetTime()) or nil
+					local remaining = (expirationTime or 0) - currentTime
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -907,18 +911,18 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.isbuff = true
-						t.applications = applications
+						t.applications = applications or 0
 					end
 				end
 			end
 			if db.targetdebuffs then
 				for i = 1, 255 do
 					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("target", i)
-					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
+					local remaining = (expirationTime or 0) - currentTime
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -926,7 +930,7 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.dispeltype = dispeltype
-						t.applications = applications
+						t.applications = applications or 0
 					end
 				end
 			end
@@ -956,7 +960,7 @@ do
 				else
 					if db.debuffsbytype then
 						local dispeltype = v.dispeltype
-						if dispeltype then
+						if type(db[dispeltype]) == "table" then
 							bar:SetStatusBarColor(unpack(db[dispeltype]))
 						else
 							bar:SetStatusBarColor(unpack(db.debuffcolor))
@@ -1003,11 +1007,11 @@ do
 			if db.focusbuffs then
 				for i = 1, 255 do
 					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitBuff("focus", i)
-					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
+					local remaining = (expirationTime or 0) - currentTime
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -1015,18 +1019,18 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.isbuff = true
-						t.applications = applications
+						t.applications = applications or 0
 					end
 				end
 			end
 			if db.focusdebuffs then
 				for i = 1, 255 do
 					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("focus", i)
-					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
+					local remaining = (expirationTime or 0) - currentTime
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -1034,7 +1038,7 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.dispeltype = dispeltype
-						t.applications = applications
+						t.applications = applications or 0
 					end
 				end
 			end
@@ -1064,7 +1068,7 @@ do
 				else
 					if db.debuffsbytype then
 						local dispeltype = v.dispeltype
-						if dispeltype then
+						if type(db[dispeltype]) == "table" then
 							bar:SetStatusBarColor(unpack(db[dispeltype]))
 						else
 							bar:SetStatusBarColor(unpack(db.debuffcolor))

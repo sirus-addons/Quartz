@@ -64,11 +64,11 @@ local function OnUpdate(self)
 		if self.casting then
 			local showTime = min(currentTime, endTime)
 			remainingTime = endTime - showTime
-			perc = (showTime - startTime) / (endTime - startTime)
+			perc = math.max(0, showTime - startTime) / (endTime - startTime)
 
 			delayFormat, delayFormatTime = "|cffff0000+%.1f|cffffffff %s", "|cffff0000+%.1f|cffffffff %s / %s"
 		elseif self.channeling then
-			remainingTime = endTime - currentTime
+			remainingTime = min(endTime - startTime, math.max(0, endTime - currentTime))
 			perc = remainingTime / (endTime - startTime)
 			
 			delayFormat, delayFormatTime = "|cffff0000-%.1f|cffffffff %s", "|cffff0000-%.1f|cffffffff %s / %s"
@@ -76,13 +76,13 @@ local function OnUpdate(self)
 
 		self.Bar:SetValue(perc)
 		self.Spark:ClearAllPoints()
-		self.Spark:SetPoint("CENTER", self.Bar, "LEFT", perc * db.w, 0)
+		self.Spark:SetPoint("CENTER", self.Bar, "LEFT", perc * self.Bar:GetWidth(), 0)
 
 		if delay and delay ~= 0 then
 			if db.hidecasttime then
-				self.TimeText:SetFormattedText("|cffff0000+%.1f|cffffffff %s", delay, format(TimeFmt(remainingTime)))
+				self.TimeText:SetFormattedText(delayFormat, delay, format(TimeFmt(remainingTime)))
 			else
-				self.TimeText:SetFormattedText("|cffff0000+%.1f|cffffffff %s / %s", delay, format(TimeFmt(remainingTime)), format(TimeFmt(endTime - startTime, true)))
+				self.TimeText:SetFormattedText(delayFormatTime, delay, format(TimeFmt(remainingTime)), format(TimeFmt(endTime - startTime, true)))
 			end
 		else
 			if db.hidecasttime then
@@ -92,10 +92,8 @@ local function OnUpdate(self)
 			end
 		end
 
-		if currentTime > endTime then
-			self.casting, self.channeling = nil, nil
-			self.fadeOut = true
-			self.stopTime = currentTime
+		if currentTime >= endTime then
+			self:UNIT_SPELLCAST_STOP(self.casting and "UNIT_SPELLCAST_STOP" or "UNIT_SPELLCAST_CHANNEL_STOP", self.castUnit or self.unit)
 		end
 	elseif self.fadeOut then
 		self.Spark:Hide()
@@ -157,6 +155,8 @@ local function ToggleCastNotInterruptible(self, notInterruptible, init)
 
 	if notInterruptible and db.noInterruptChangeColor then
 		self.Bar:SetStatusBarColor(unpack(db.noInterruptColor))
+	elseif self.casting or self.channeling then
+		self.Bar:SetStatusBarColor(unpack(self.casting and Quartz3.db.profile.castingcolor or Quartz3.db.profile.channelingcolor))
 	end
 
 	local r, g, b, a
@@ -190,10 +190,30 @@ CastBarTemplate.ToggleCastNotInterruptible = ToggleCastNotInterruptible
 ----------------------------
 -- Event Handlers
 
+function CastBarTemplate:ResetCast()
+	if self.isTradeSkill and self.unit == "player" then Quartz3:GetModule("Tradeskill"):StopMerge() end
+	if self.channeling then call(self, "UNIT_SPELLCAST_STOP", self.castUnit) end
+	if self.Shield then self.Shield:Hide() end
+	self.casting, self.channeling, self.fadeOut, self.stopTime = nil, nil, nil, nil
+	self.castID, self.castUnit, self.spell, self.targetName, self.sentSpell = nil, nil, nil, nil, nil
+	self.isTradeSkill, self.flight = nil, nil
+	self.lastNotInterruptible = false
+	self.Spark:Hide()
+	self.TimeText:SetText("")
+	self:Hide()
+end
+
+local function ActiveCast(self, unit, spell, castID)
+	if not (self.casting or self.channeling) or unit ~= self.castUnit then return false end
+	if self.castID and self.castID ~= 0 and castID and castID ~= 0 then return self.castID == castID end
+	return not spell or spell == "" or self.spell == spell
+end
+
 function CastBarTemplate:UNIT_SPELLCAST_SENT(event, unit, spell, rank, target)
 	if unit ~= self.unit and not (self.unit == "player" and unit == "vehicle") then
 		return
 	end
+	self.sentSpell = spell
 	if target then
 		self.targetName = target
 	else
@@ -204,10 +224,9 @@ function CastBarTemplate:UNIT_SPELLCAST_SENT(event, unit, spell, rank, target)
 	call(self, "UNIT_SPELLCAST_SENT", unit, spell, rank, target)
 end
 
-function CastBarTemplate:UNIT_SPELLCAST_START(event, unit)
-	if (unit ~= self.unit and not (self.unit == "player" and unit == "vehicle")) or call(self, "PreShowCondition", unit) then
-		return
-	end
+function CastBarTemplate:UNIT_SPELLCAST_START(event, unit, _, _, lineID)
+	if unit ~= self.unit and not (self.unit == "player" and unit == "vehicle") then return end
+	if call(self, "PreShowCondition", unit) then return self:ResetCast() end
 	local db = self.config
 	if event == "UNIT_SPELLCAST_START" then
 		self.casting, self.channeling = true, nil
@@ -224,12 +243,18 @@ function CastBarTemplate:UNIT_SPELLCAST_START(event, unit)
 		displayName = spell
 	end
 	-- in case this returned nothing
-	if not startTime then return end
+	if not spell or not startTime or not endTime or endTime <= startTime then return self:ResetCast() end
+	self.castID, self.castUnit, self.spell = castID or lineID, unit, spell
+	self.isTradeSkill, self.flight = isTradeSkill, nil
+	if self.sentSpell ~= spell then self.targetName = nil end
+	self.sentSpell = nil
+	self.stopTime = nil
 
 	startTime = startTime / 1000
 	endTime = endTime / 1000
 	self.startTime = startTime
 	self.endTime = endTime
+	self.rawEndTime = endTime
 	self.delay = 0
 	self.fadeOut = nil
 
@@ -239,7 +264,7 @@ function CastBarTemplate:UNIT_SPELLCAST_START(event, unit)
 	self:Show()
 	self:SetAlpha(db.alpha)
 
-	SetNameText(self, displayName, rank)
+	SetNameText(self, displayName or spell, rank)
 
 	self.Spark:Show()
 
@@ -250,6 +275,7 @@ function CastBarTemplate:UNIT_SPELLCAST_START(event, unit)
 
 	local position = db.timetextposition
 	if position == "caststart" or position == "castend" then
+		self.TimeText:ClearAllPoints()
 		if (position == "caststart" and self.casting) or (position == "castend" and self.channeling) then
 			self.TimeText:SetPoint("LEFT", self.Bar, "LEFT", db.timetextx, db.timetexty)
 			self.TimeText:SetJustifyH("LEFT")
@@ -265,15 +291,15 @@ function CastBarTemplate:UNIT_SPELLCAST_START(event, unit)
 end
 CastBarTemplate.UNIT_SPELLCAST_CHANNEL_START = CastBarTemplate.UNIT_SPELLCAST_START
 
-function CastBarTemplate:UNIT_SPELLCAST_STOP(event, unit)
-	if not (self.channeling or self.casting) or (unit ~= self.unit and not (self.unit == "player" and unit == "vehicle")) then
-		return
-	end
+function CastBarTemplate:UNIT_SPELLCAST_STOP(event, unit, spell, _, lineID)
+	if not ActiveCast(self, unit, spell, lineID) then return end
+	if (event == "UNIT_SPELLCAST_STOP" and not self.casting) or (event == "UNIT_SPELLCAST_CHANNEL_STOP" and not self.channeling) then return end
 
 	self.Bar:SetValue(self.casting and 1.0 or 0)
 	self.Bar:SetStatusBarColor(unpack(Quartz3.db.profile.completecolor))
 
 	self.casting, self.channeling = nil, nil
+	self.flight = nil
 	self.fadeOut = true
 	self.stopTime = GetTime()
 
@@ -283,67 +309,32 @@ function CastBarTemplate:UNIT_SPELLCAST_STOP(event, unit)
 end
 CastBarTemplate.UNIT_SPELLCAST_CHANNEL_STOP = CastBarTemplate.UNIT_SPELLCAST_STOP
 
-function CastBarTemplate:UNIT_SPELLCAST_FAILED(event, unit)
-	if self.channeling or self.casting or (unit ~= self.unit and not (self.unit == "player" and unit == "vehicle")) then
-		return
-	end
-	self.fadeOut = true
-	if not self.stopTime then
-		self.stopTime = GetTime()
-	end
-	self.Bar:SetValue(1.0)
-	self.Bar:SetStatusBarColor(unpack(Quartz3.db.profile.failcolor))
-
-	self.TimeText:SetText("")
-
-	call(self, "UNIT_SPELLCAST_FAILED", unit)
-end
-
-function CastBarTemplate:UNIT_SPELLCAST_INTERRUPTED(event, unit)
-	if unit ~= self.unit and not (self.unit == "player" and unit == "vehicle") then
-		return
-	end
+function CastBarTemplate:UNIT_SPELLCAST_FAILED(event, unit, spell, _, lineID)
+	if not ActiveCast(self, unit, spell, lineID) then return end
 	self.casting, self.channeling = nil, nil
 	self.fadeOut = true
-	if not self.stopTime then
-		self.stopTime = GetTime()
-	end
+	self.stopTime = GetTime()
 	self.Bar:SetValue(1.0)
 	self.Bar:SetStatusBarColor(unpack(Quartz3.db.profile.failcolor))
-
 	self.TimeText:SetText("")
-
-	call(self, "UNIT_SPELLCAST_INTERRUPTED", unit)
+	self.Spark:Hide()
+	call(self, event, unit)
 end
-CastBarTemplate.UNIT_SPELLCAST_CHANNEL_INTERRUPTED = CastBarTemplate.UNIT_SPELLCAST_INTERRUPTED
+CastBarTemplate.UNIT_SPELLCAST_INTERRUPTED = CastBarTemplate.UNIT_SPELLCAST_FAILED
 
-function CastBarTemplate:UNIT_SPELLCAST_DELAYED(event, unit)
-	if unit ~= self.unit and not (self.unit == "player" and unit == "vehicle") or call(self, "PreShowCondition", unit) then
-		return
-	end
-	local oldStart = self.startTime
-	local spell, rank, displayName, icon, startTime, endTime
-	if self.casting then
-		spell, rank, displayName, icon, startTime, endTime = UnitCastingInfo(unit)
-	else
-		spell, rank, displayName, icon, startTime, endTime = UnitChannelInfo(unit)
-	end
-
-	if not startTime then
-		return self:Hide()
-	end
-
-	startTime = startTime / 1000
-	endTime = endTime / 1000
-	self.startTime = startTime
-	self.endTime = endTime
-
-	if self.casting then
-		self.delay = (self.delay or 0) + (startTime - (oldStart or startTime))
-	else
-		self.delay = (self.delay or 0) + ((oldStart or startTime) - startTime)
-	end
-
+function CastBarTemplate:UNIT_SPELLCAST_DELAYED(event, unit, spell, _, lineID)
+	if not ActiveCast(self, unit, spell, lineID) then return end
+	if (event == "UNIT_SPELLCAST_DELAYED" and not self.casting) or (event == "UNIT_SPELLCAST_CHANNEL_UPDATE" and not self.channeling) then return end
+	if call(self, "PreShowCondition", unit) then return self:ResetCast() end
+	local getInfo = self.casting and UnitCastingInfo or UnitChannelInfo
+	local name, _, _, _, startTime, endTime = getInfo(unit)
+	if not name or not startTime or not endTime or endTime <= startTime then return self:ResetCast() end
+	if name ~= self.spell then return self:UpdateUnit() end
+	local oldEnd = self.rawEndTime
+	self.startTime, self.endTime = startTime / 1000, endTime / 1000
+	self.rawEndTime = self.endTime
+	local change = self.casting and self.endTime - oldEnd or oldEnd - self.endTime
+	self.delay = math.max(0, self.delay + change)
 	call(self, "UNIT_SPELLCAST_DELAYED", unit)
 end
 CastBarTemplate.UNIT_SPELLCAST_CHANNEL_UPDATE = CastBarTemplate.UNIT_SPELLCAST_DELAYED
@@ -369,7 +360,7 @@ function CastBarTemplate:UpdateUnit()
 	elseif UnitChannelInfo(self.unit) then
 		self:UNIT_SPELLCAST_START("UNIT_SPELLCAST_CHANNEL_START", self.unit)
 	else
-		self:Hide()
+		self:ResetCast()
 	end
 end
 
@@ -447,7 +438,7 @@ function CastBarTemplate:ApplySettings()
 			if db.hidetimetext or db.timetextposition ~= "right" then
 				self.Text:SetWidth(db.w)
 			else
-				self.Text:SetWidth(db.w - normaltimewidth - 5)
+				self.Text:SetWidth(math.max(1, db.w - normaltimewidth - 5))
 			end
 		elseif position == "center" then
 			self.Text:SetPoint("CENTER", self.Bar, "CENTER", db.nametextx, db.nametexty)
@@ -458,7 +449,7 @@ function CastBarTemplate:ApplySettings()
 			if db.hidetimetext or db.timetextposition ~= "left" then
 				self.Text:SetWidth(db.w)
 			else
-				self.Text:SetWidth(db.w - normaltimewidth - 5)
+				self.Text:SetWidth(math.max(1, db.w - normaltimewidth - 5))
 			end
 		end
 	end
@@ -492,9 +483,71 @@ function CastBarTemplate:ApplySettings()
 	self.Spark:SetHeight(db.h*2.2)
 end
 
+local deferred = CreateFrame("Frame")
+local pending = {}
+local originals = {}
+
+local function SetNativeVisible(frame, hidden)
+	if frame:IsProtected() and InCombatLockdown() then
+		pending[frame] = hidden
+		deferred:RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	pending[frame] = nil
+	if frame ~= CastingBarFrame and frame ~= PetCastingBarFrame then
+		if hidden then
+			if not originals[frame] then originals[frame] = {alpha = frame:GetAlpha()} end
+			frame:SetAlpha(0)
+		elseif originals[frame] then
+			if frame:GetAlpha() == 0 then frame:SetAlpha(originals[frame].alpha) end
+			originals[frame] = nil
+		end
+		return
+	end
+	if hidden then
+		if not originals[frame] then originals[frame] = {visible = frame.showCastbar} end
+		frame.showCastbar = false
+		frame:Hide()
+	elseif originals[frame] then
+		frame.showCastbar = originals[frame].visible
+		originals[frame] = nil
+		if frame == PetCastingBarFrame then frame.showCastbar = UnitIsPossessed("pet") end
+		if frame.showCastbar and (frame.casting or frame.channeling) then frame:Show() end
+	end
+end
+
+deferred:SetScript("OnEvent", function(self)
+	self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+	for frame, hidden in pairs(pending) do SetNativeVisible(frame, hidden) end
+end)
+
+function Quartz3:HideBlizzardTimers(hidden)
+	if MirrorTimerContainer then return SetNativeVisible(MirrorTimerContainer, hidden) end
+	for i = 1, MIRRORTIMER_NUMTIMERS do
+		local timer = _G["MirrorTimer" .. i]
+		if timer then SetNativeVisible(timer, hidden) end
+	end
+end
+
+function CastBarTemplate:HideBlizzard(hidden)
+	local frame = self.unit == "pet" and PetCastingBarFrame or CastingBarFrame
+	if frame then SetNativeVisible(frame, hidden) end
+end
+
+function CastBarTemplate:UNIT_PET(event, owner)
+	if owner == "player" then
+		self:HideBlizzard(self.config.hideblizz)
+		self:UpdateUnit()
+	end
+end
+
 function CastBarTemplate:RegisterEvents()
+	self:RegisterEvent("PLAYER_ENTERING_WORLD")
+	self.PLAYER_ENTERING_WORLD = self.UpdateUnit
 	if self.unit == "player" then
 		self:RegisterEvent("UNIT_SPELLCAST_SENT")
+	elseif self.unit == "pet" then
+		self:RegisterEvent("UNIT_PET")
 	end
 	self:RegisterEvent("UNIT_SPELLCAST_START")
 	self:RegisterEvent("UNIT_SPELLCAST_STOP")
@@ -504,19 +557,18 @@ function CastBarTemplate:RegisterEvents()
 	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
 	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
-	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_INTERRUPTED")
 	if self.unit ~= "player" then
 		self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTIBLE")
 		self:RegisterEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
 	end
 
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
 		if mtype == "statusbar" then
 			self.Bar:SetStatusBarTexture(media:Fetch("statusbar", override))
 		end
 	end)
 
-	media.RegisterCallback(self, "LibSharedMedia_Registered", function(mtype, key)
+	media.RegisterCallback(self, "LibSharedMedia_Registered", function(_, mtype, key)
 		if mtype == "statusbar" and key == self.config.texture then
 			self.Bar:SetStatusBarTexture(media:Fetch("statusbar", self.config.texture))
 		end
@@ -524,7 +576,10 @@ function CastBarTemplate:RegisterEvents()
 end
 
 function CastBarTemplate:UnregisterEvents()
+	self:SetConfig(self.parent.db.profile)
 	self:UnregisterAllEvents()
+	self:ResetCast()
+	self:Lock()
 	media.UnregisterCallback(self, "LibSharedMedia_SetGlobal")
 	media.UnregisterCallback(self, "LibSharedMedia_Registered")
 end
@@ -541,7 +596,7 @@ do
 	end
 
 	local function nothing(self)
-		self:SetAlpha(self.config.alpha)
+		self:SetAlpha(self.config.alpha or 1)
 	end
 
 	function CastBarTemplate:Unlock()
@@ -551,8 +606,11 @@ do
 		self:SetScript("OnDragStop", dragstop)
 		self:SetAlpha(1)
 		self.Hide = nothing
-		self.Icon:SetTexture("Interface\\Icons\\Temp")
-		self.Text:SetText(self.unit)
+		if not self.casting and not self.channeling then
+			if self.Shield then self.Shield:Hide() end
+			self.Icon:SetTexture("Interface\\Icons\\Temp")
+			self.Text:SetText(self.localizedName)
+		end
 	end
 
 	function CastBarTemplate:Lock()
@@ -560,6 +618,7 @@ do
 		self:EnableMouse(false)
 		self:SetScript("OnDragStart", nil)
 		self:SetScript("OnDragStop", nil)
+		self:SetAlpha(self.config.alpha or 1)
 		if not (self.channeling or self.casting) then
 			self:Hide()
 		end
@@ -626,11 +685,21 @@ do
 		bar:ApplySettings()
 	end
 
+	local function ApplyBarOptions(bar)
+		bar.parent:ApplySettings()
+		if bar.unit == "player" then
+			for _, name in ipairs({"Latency", "Swing", "GCD", "Tradeskill"}) do
+				local module = Quartz3:GetModule(name)
+				if module:IsEnabled() then module:ApplySettings() end
+			end
+		end
+	end
+
 	local function copySettings(info, v)
 		local bar = getBar(info)
 		local from = Quartz3:GetModule(v)
 		Quartz3:CopySettings(from.db.profile, bar.config)
-		bar:ApplySettings()
+		ApplyBarOptions(bar)
 	end
 
 	local function getEnabled(info)
@@ -651,7 +720,7 @@ do
 	local function setOpt(info, value)
 		local bar = getBar(info)
 		bar.config[info[#info]] = value
-		bar:ApplySettings()
+		ApplyBarOptions(bar)
 	end
 
 	local function getColor(info)
@@ -1020,11 +1089,11 @@ Quartz3.CastBarTemplate.defaults = {
 	timetextx = 3,
 	timetexty = 0,
 
-	noInterruptBorderChange = false,
+	noInterruptChangeBorder = false,
 	noInterruptBorder = "Tooltip enlarged",
 	noInterruptBorderColor = {0.71, 0.73, 0.71}, -- Default color chosen by playing around with settings, rounded to 2 significant digits
 	noInterruptBorderAlpha = 1,
-	noInterruptColorChange = false,
+	noInterruptChangeColor = false,
 	noInterruptColor = {1.0, 0.49, 0},
 	noInterruptShield = true,
 }
@@ -1054,7 +1123,7 @@ function Quartz3.CastBarTemplate:new(parent, unit, name, localizedName, config)
 	bar.Bar      = CreateFrame("StatusBar", nil, bar)
 	bar.Text     = bar.Bar:CreateFontString(nil, "OVERLAY")
 	bar.TimeText = bar.Bar:CreateFontString(nil, "OVERLAY")
-	bar.Icon     = bar.Bar:CreateTexture(nil, "DIALOG")
+	bar.Icon     = bar.Bar:CreateTexture(nil, "ARTWORK")
 	bar.Spark    = bar.Bar:CreateTexture(nil, "OVERLAY")
 	if unit ~= "player" then
 		bar.Shield = bar.Bar:CreateTexture(nil, "ARTWORK")
