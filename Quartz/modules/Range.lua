@@ -29,7 +29,7 @@ local CreateFrame, UIParent = CreateFrame, UIParent
 local UnitCastingInfo, UnitChannelInfo, UnitName, IsSpellInRange = UnitCastingInfo, UnitChannelInfo, UnitName, IsSpellInRange
 local unpack = unpack
 
-local f, OnUpdate, db, getOptions, spell, target, modified, r, g, b, castBar
+local f, OnUpdate, db, getOptions, spell, target, modified, r, g, b, castBar, targetID, sentSpell
 
 local defaults ={ 
 	profile = {
@@ -44,17 +44,20 @@ do
 		sincelast = sincelast + elapsed
 		if sincelast >= refreshtime then
 			sincelast = 0
-			if not castBar:IsVisible() or Player.Bar.fadeOut then
+			if not castBar:IsVisible() or Player.Bar.fadeOut or not Player.Bar.spell or Player.Bar.spell ~= spell then
+				modified = false
 				return f:SetScript("OnUpdate", nil)
 			end
-			if IsSpellInRange(spell, target) == 0 then
-				r, g, b = castBar:GetStatusBarColor()
+			local valid = target and targetID and UnitGUID(target) == targetID
+			if valid and IsSpellInRange(spell, target) == 0 then
+				if not modified then r, g, b = castBar:GetStatusBarColor() end
 				modified = true
 				castBar:SetStatusBarColor(unpack(db.rangecolor))
 			elseif modified then
 				castBar:SetStatusBarColor(r,g,b)
-				modified, r, g, b = nil, nil, nil, nil
+				modified = false
 			end
+			if not valid then f:SetScript("OnUpdate", nil) end
 		end
 	end
 end
@@ -79,50 +82,36 @@ function Range:ApplySettings()
 	db = self.db.profile
 end
 
+function Range:OnDisable()
+	f:SetScript("OnUpdate", nil)
+	if modified and castBar and not Player.Bar.fadeOut then castBar:SetStatusBarColor(r, g, b) end
+	modified, target, targetID, sentSpell = false, nil, nil, nil
+end
+
 function Range:UNIT_SPELLCAST_START(event, unit)
-	if unit ~= "player" then
-		return
-	end
-	if not castBar then
-		castBar = Player.Bar.Bar
-	end
-	if target then
-		spell = UnitCastingInfo(unit)
-		modified, r, g, b = nil, nil, nil, nil
+	if unit ~= "player" then return end
+	f:SetScript("OnUpdate", nil)
+	modified = false
+	castBar = Player.Bar.Bar
+	local getInfo = event == "UNIT_SPELLCAST_CHANNEL_START" and UnitChannelInfo or UnitCastingInfo
+	spell = getInfo(unit)
+	if target and spell and spell == sentSpell and Quartz3:GetModuleEnabled("Player") then
 		f:SetScript("OnUpdate", OnUpdate)
 	end
+	sentSpell = nil
 end
+Range.UNIT_SPELLCAST_CHANNEL_START = Range.UNIT_SPELLCAST_START
 
-function Range:UNIT_SPELLCAST_CHANNEL_START(event, unit)
-	if unit ~= "player" then
-		return
-	end
-	if not castBar then
-		castBar = Player.Bar.Bar
-	end
-	if target then
-		spell = UnitChannelInfo(unit)
-		modified, r, g, b = nil, nil, nil, nil
-		f:SetScript("OnUpdate", OnUpdate)
-	end
-end
-
-function Range:UNIT_SPELLCAST_SENT(event, unit, _, _, name)
-	if unit ~= "player" then
-		return
-	end
-	if name then
-		if name == UnitName("player") then
-			target = "player"
-		elseif name == UnitName("target") then
-			target = "target"
-		elseif name == UnitName("focus") then
-			target = "focus"
-		else
-			target = nil
+function Range:UNIT_SPELLCAST_SENT(event, unit, name, _, destination)
+	if unit ~= "player" then return end
+	target, targetID, sentSpell = nil, nil, name
+	if not destination or destination == "" then return end
+	for _, token in ipairs({"player", "target", "focus", "mouseover", "pet"}) do
+		local who, realm = UnitName(token)
+		if who and (who == destination or (realm and who .. "-" .. realm == destination)) then
+			target, targetID = token, UnitGUID(token)
+			return
 		end
-	else
-		target = nil
 	end
 end
 

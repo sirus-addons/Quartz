@@ -108,21 +108,23 @@ if InFlight then
 		self:BeginFlight(duration, destination)
 	end
 else ]]
-if FlightMapTimes_BeginFlight then
-	function Flight:OnEnable()
-		self:RawHook("FlightMapTimes_BeginFlight")
-	end
-
-	function Flight:FlightMapTimes_BeginFlight(duration, destination)
-		if duration and duration > 0 then
-			self:BeginFlight(duration, destination)
-		end
-		return self.hooks.FlightMapTimes_BeginFlight(duration, destination)
+function Flight:OnEnable()
+	if FlightMapTimes_BeginFlight then
+		self:SecureHook("FlightMapTimes_BeginFlight", "BeginFlight")
+		self:RegisterEvent("PLAYER_CONTROL_GAINED", "EndFlight")
 	end
 end
 
+function Flight:EndFlight()
+	if Player.Bar.flight then Player.Bar:ResetCast() end
+end
+
+Flight.OnDisable = Flight.EndFlight
+
 function Flight:BeginFlight(duration, destination)
-	Player.Bar.casting = true
+	if not duration or duration <= 0 or not Quartz3:GetModuleEnabled("Player") then return end
+	Player.Bar:ResetCast()
+	Player.Bar.castUnit, Player.Bar.flight = Player.Bar.unit, true
 	Player.Bar.startTime = GetTime()
 	Player.Bar.endTime = GetTime() + duration
 	Player.Bar.delay = 0
@@ -137,15 +139,16 @@ function Flight:BeginFlight(duration, destination)
 	
 	Player.Bar.Bar:SetStatusBarColor(unpack(db.color))
 	
-	Player.Bar.Bar:SetValue(0)
+	Player.Bar.Bar:SetValue(db.deplete and 1 or 0)
 	Player.Bar:Show()
 	Player.Bar:SetAlpha(Player.db.profile.alpha)
 	
 	Player.Bar.Spark:Show()
 	Player.Bar.Icon:SetTexture(nil)
-	Player.Bar.Text:SetText(destination)
+	Player.Bar.Text:SetText(destination or "")
 	
 	local position = Player.db.profile.timetextposition
+	if position == "caststart" or position == "castend" then Player.Bar.TimeText:ClearAllPoints() end
 	if position == "caststart" then
 		Player.Bar.TimeText:SetPoint("LEFT", Player.Bar.Bar, "LEFT", Player.db.profile.timetextx, Player.db.profile.timetexty)
 		Player.Bar.TimeText:SetJustifyH("LEFT")

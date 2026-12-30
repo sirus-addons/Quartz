@@ -78,37 +78,18 @@ end
 function Pet:OnEnable()
 	self.Bar:RegisterEvents()
 	self:ApplySettings()
+	self.Bar:UpdateUnit()
 end
 
 function Pet:OnDisable()
 	self.Bar:UnregisterEvents()
-	self.Bar:Hide()
+	self.Bar:HideBlizzard(false)
 end
 
 function Pet:ApplySettings()
 	db = self.db.profile
 
-	-- obey the hideblizz setting no matter if disabled or not
-	if db.hideblizz then
-		PetCastingBarFrame.RegisterEvent = function() end
-		PetCastingBarFrame:UnregisterAllEvents()
-		PetCastingBarFrame:Hide()
-	else
-		PetCastingBarFrame.RegisterEvent = nil
-		PetCastingBarFrame:UnregisterAllEvents()
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_START")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_FAILED")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_DELAYED")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTIBLE")
-		PetCastingBarFrame:RegisterEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
-		PetCastingBarFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-		PetCastingBarFrame:RegisterEvent("UNIT_PET")
-	end
+	self.Bar:HideBlizzard(self:IsEnabled() and db.hideblizz)
 
 	self.Bar:SetConfig(db)
 	if self:IsEnabled() then

@@ -34,50 +34,66 @@ local thistimers = {}
 
 local getOptions
 
-function Timer:ChatHandler(msg)
-	if self:IsEnabled() then
-		if msg:match("^kill") then
-			local name = msg:match("^kill (.+)$")
-			if name then
-				external[name] = nil
-				for k, v in ipairs(thistimers) do
-					if v == name then
-						table_remove(thistimers, k)
-						break
-					end
-				end
-				self:SendMessage("Quartz3Mirror_UpdateCustom")
-			else
-				return Quartz3:Print(L["Usage: /quartztimer timername 60 or /quartztimer kill timername"])
-			end
-		else
-		local duration = tonumber(msg:match("^(%d+)"))
-		local name
-		if duration then
-			name = msg:match("^%d+ (.+)$")
-		else
-			duration = tonumber(msg:match("(%d+)$"))
-			if not duration then
-				return Quartz3:Print(L["Usage: /quartztimer timername 60 or /quartztimer 60 timername"])
-			end
-			name = msg:match("^(.+) %d+$")
+local function removeTimer(name)
+	for i, value in ipairs(thistimers) do
+		if value == name then
+			table_remove(thistimers, i)
+			external[name] = nil
+			return true
 		end
+	end
+end
+
+local function timerChoices()
+	local choices = {}
+	local now = GetTime()
+	for i = #thistimers, 1, -1 do
+		local name = thistimers[i]
+		local timer = rawget(external, name)
+		if timer and timer.endTime and timer.endTime > now then
+			choices[name] = name
+		else
+			table_remove(thistimers, i)
+		end
+	end
+	return choices
+end
+
+local function validTimer(name, duration)
+	local now = GetTime()
+	return Timer:IsEnabled() and type(name) == "string" and name:find("%S")
+		and type(duration) == "number" and duration > 0 and duration < math.huge
+		and now + duration > now and now + duration < math.huge
+end
+
+local function startTimer(name, duration)
+	if not validTimer(name, duration) then return end
+	name = strtrim(name)
+	local now = GetTime()
+	removeTimer(name)
+	timerChoices()
+	external[name].startTime = now
+	external[name].endTime = now + duration
+	thistimers[#thistimers + 1] = name
+	Timer:SendMessage("Quartz3Mirror_UpdateCustom")
+	return true
+end
+
+function Timer:ChatHandler(msg)
+	if not self:IsEnabled() then return end
+	msg = strtrim(msg or "")
+	if msg == "kill" or msg:match("^kill%s") then
+		local name = msg:match("^kill%s+(.+)$")
 		if not name then
 			return Quartz3:Print(L["Usage: /quartztimer timername 60 or /quartztimer kill timername"])
 		end
-
-		local currentTime = GetTime()
-		external[name].startTime = currentTime
-		external[name].endTime = currentTime + duration
-		for k, v in ipairs(thistimers) do
-			if v == name then
-				table_remove(thistimers, k)
-				break
-				end
-			end
-			thistimers[#thistimers+1] = name
-			self:SendMessage("Quartz3Mirror_UpdateCustom")
-		end
+		if removeTimer(name) then self:SendMessage("Quartz3Mirror_UpdateCustom") end
+		return
+	end
+	local seconds, name = msg:match("^(%d+)%s+(.+)$")
+	if not name then name, seconds = msg:match("^(.+)%s+(%d+)$") end
+	if not startTimer(name, tonumber(seconds)) then
+		Quartz3:Print(L["Usage: /quartztimer timername 60 or /quartztimer 60 timername"])
 	end
 end
 
@@ -144,7 +160,7 @@ do
 						name = L["New Timer Length"],
 						desc = L["Length of the new timer, in seconds"],
 						get = function()
-							return newlength or 0
+							return newlength and tostring(newlength) or ""
 						end,
 						set = function(info, v)
 							newlength = tonumber(v)
@@ -157,22 +173,12 @@ do
 						name = L["Make Timer"],
 						desc = L["Make a new timer using the above settings.  NOTE: it may be easier for you to simply use the command line to make timers, /qt"],
 						func = function()
-							local currentTime = GetTime()
-							external[newname].startTime = currentTime
-							external[newname].endTime = currentTime + newlength
-							for k, v in ipairs(thistimers) do
-								if v == newname then
-									table_remove(thistimers, k)
-									break
-								end
-							end
-							thistimers[#thistimers+1] = newname
-							Timer:SendMessage("Quartz3Mirror_UpdateCustom")
+							if not startTimer(newname, newlength) then return end
 							newname = nil
 							newlength = nil
 						end,
 						disabled = function()
-							return not (newname and newlength)
+							return not validTimer(newname, newlength)
 						end,
 						order = -3,
 					},
@@ -188,19 +194,13 @@ do
 						get = function()
 							return ""
 						end,
-						set = function(info, name)
-							if name then
-								external[name] = nil
-								for k, v in ipairs(thistimers) do
-									if v == name then
-										table_remove(thistimers, k)
-										break
-									end
-								end
+						set = function(info, key)
+							local name = type(key) == "number" and thistimers[key] or key
+							if name and removeTimer(name) then
 								Timer:SendMessage("Quartz3Mirror_UpdateCustom")
 							end
 						end,
-						values = thistimers,
+						values = timerChoices,
 						order = -1,
 					},
 				},

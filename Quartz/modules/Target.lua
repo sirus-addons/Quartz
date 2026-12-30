@@ -99,9 +99,8 @@ function Target:ApplySettings()
 	db = self.db.profile
 
 	self.Bar:SetConfig(db)
-	if self:IsEnabled() then
-		self.Bar:ApplySettings()
-	end
+	self.Bar:ApplySettings()
+	if self:IsEnabled() then self.Bar:UpdateUnit() end
 end
 
 function Target:Unlock()

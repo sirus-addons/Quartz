@@ -28,7 +28,7 @@ local Player = Quartz3:NewModule(MODNAME)
 local unpack = unpack
 local UnitChannelInfo = UnitChannelInfo
 
-local db, getOptions, castBar
+local db, getOptions, castBar, setBarTicks
 
 local defaults = {
 	profile = Quartz3:Merge(Quartz3.CastBarTemplate.defaults,
@@ -93,41 +93,22 @@ end
 function Player:OnEnable()
 	self.Bar:RegisterEvents()
 	self:ApplySettings()
+	self.Bar:UpdateUnit()
 end
 
 function Player:OnDisable()
 	self.Bar:UnregisterEvents()
-	self.Bar:Hide()
+	self.Bar:HideBlizzard(false)
 end
 
 function Player:ApplySettings()
 	db = self.db.profile
 	
-	-- obey the hideblizz setting no matter if disabled or not
-	if db.hideblizz then
-		CastingBarFrame.RegisterEvent = function() end
-		CastingBarFrame:UnregisterAllEvents()
-		CastingBarFrame:Hide()
-	else
-		CastingBarFrame.RegisterEvent = nil
-		CastingBarFrame:UnregisterAllEvents()
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_START")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_FAILED")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_DELAYED")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTIBLE")
-		CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
-		CastingBarFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-	end
+	self.Bar:HideBlizzard(self:IsEnabled() and db.hideblizz)
 	
 	self.Bar:SetConfig(db)
-	if self:IsEnabled() then
-		self.Bar:ApplySettings()
-	end
+	self.Bar:ApplySettings()
+	if self.Bar.channeling then setBarTicks(db.showticks and self.Bar.channelingTicks or 0) end
 end
 
 function Player:Unlock()
@@ -142,7 +123,7 @@ end
 -- Cast Bar Hooks
 
 function Player:OnHide()
-	local Latency = Quartz3:GetModule(L["Latency"],true)
+	local Latency = Quartz3:GetModule("Latency",true)
 	if Latency then
 		if Latency:IsEnabled() and Latency.lagbox then
 			Latency.lagbox:Hide()
@@ -165,57 +146,37 @@ local sparkfactory = {
 }
 local barticks = setmetatable({}, sparkfactory)
 
-local function setBarTicks(ticknum)
-	if( ticknum and ticknum > 0) then
-		local delta = ( db.w / ticknum )
-		for k = 1,ticknum do
-			local t = barticks[k]
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", castBar, "LEFT", delta * k, 0 )
-			t:Show()
-		end
-	else
-		barticks[1].Hide = nil
-		for i=1,#barticks do
-			barticks[i]:Hide()
-		end
+function setBarTicks(ticknum)
+	local count = math.max(0, (ticknum or 0) - 1)
+	for k = 1, count do
+		local t = barticks[k]
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", castBar, "LEFT", castBar:GetWidth() * k / ticknum, 0)
+		t:SetHeight(castBar:GetHeight() * 2.2)
+		t:SetVertexColor(unpack(Quartz3.db.profile.sparkcolor))
+		t:Show()
 	end
+	for k = count + 1, #barticks do barticks[k]:Hide() end
 end
 
-local channelingTicks = {
-	-- warlock
-	[GetSpellInfo(1120)] = 5, -- drain soul
-	[GetSpellInfo(689)] = 5, -- drain life
-	[GetSpellInfo(5138)] = 5, -- drain mana
-	[GetSpellInfo(5740)] = 4, -- rain of fire
-	-- druid
-	[GetSpellInfo(740)] = 4, -- Tranquility
-	[GetSpellInfo(16914)] = 10, -- Hurricane
-	-- priest
-	[GetSpellInfo(15407)] = 3, -- mind flay
-	[GetSpellInfo(48045)] = 5, -- mind sear
-	[GetSpellInfo(47540)] = 2, -- penance
-	-- mage
-	[GetSpellInfo(5143)] = 5, -- arcane missiles
-	[GetSpellInfo(10)] = 5, -- blizzard
-	[GetSpellInfo(12051)] = 4, -- evocation
-	-- hunter
-	[GetSpellInfo(1510)] = 6, -- volley
+local channelingTicks = {}
+local ticksByID = {
+	[1120] = 5, [689] = 5, [5138] = 5, [5740] = 4,
+	[740] = 4, [16914] = 10, [15407] = 3, [48045] = 5,
+	[47540] = 2, [5143] = 5, [10] = 8, [12051] = 4, [1510] = 6,
+	[103103] = 4, [106996] = 10, [129197] = 3, [125953] = 9, [117952] = 6,
 }
-
-local function getChannelingTicks(spell)
-	if not db.showticks then
-		return 0
-	end
-	
-	return channelingTicks[spell] or 0
+for id, ticks in pairs(ticksByID) do
+	local spell = GetSpellInfo(id)
+	if spell and spell ~= "" then channelingTicks[spell] = ticks end
 end
+
 
 function Player:UNIT_SPELLCAST_START(bar, unit)
 	if bar.channeling then
 		local spell = UnitChannelInfo(unit)
-		bar.channelingTicks = getChannelingTicks(spell)
-		setBarTicks(bar.channelingTicks)
+		bar.channelingTicks = channelingTicks[spell] or 0
+		setBarTicks(db.showticks and bar.channelingTicks or 0)
 	else
 		setBarTicks(0)
 	end

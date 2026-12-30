@@ -31,7 +31,7 @@ local lsmlist = AceGUIWidgetLSMlists
 local GetTime = GetTime
 local unpack = unpack
 
-local lagbox, lagtext, db, timeDiff, sendTime, alignoutside
+local lagbox, lagtext, db, timeDiff, sendTime, alignoutside, sentSpell, sentID
 
 local getOptions
 
@@ -69,7 +69,10 @@ function Latency:OnEnable()
 	
 	self:RegisterEvent("UNIT_SPELLCAST_SENT")
 	self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
+	self:RegisterEvent("UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED")
+	self:RegisterEvent("UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED")
+	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
 		if mtype == "statusbar" then
 			lagbox:SetTexture(media:Fetch("statusbar", override))
 		end
@@ -80,31 +83,47 @@ function Latency:OnEnable()
 		self.lagbox = lagbox
 		self.lagtext = lagtext
 	end
+	lagbox:Hide()
+	lagtext:Hide()
 	self:ApplySettings()
 end
 
 function Latency:OnDisable()
+	sendTime, timeDiff, sentSpell, sentID = nil, nil, nil, nil
 	media.UnregisterCallback(self, "LibSharedMedia_SetGlobal")
 	lagbox:Hide()
 	lagtext:Hide()
 end
 
-function Latency:UNIT_SPELLCAST_SENT(event, unit)
+function Latency:UNIT_SPELLCAST_SENT(event, unit, spell, _, _, lineID)
 	if unit ~= "player" and unit ~= "vehicle" then
 		return
 	end
-	sendTime = GetTime()
+	sendTime, sentSpell, sentID = GetTime(), spell, lineID
+end
+
+function Latency:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell, _, lineID)
+	if unit ~= "player" and unit ~= "vehicle" then return end
+	if lineID and sentID and lineID ~= sentID then return end
+	if sentSpell and spell ~= sentSpell then return end
+	sendTime, sentSpell, sentID = nil, nil, nil
 end
 
 function Latency:UNIT_SPELLCAST_START(object, bar, unit)
 	self.hooks[object].UNIT_SPELLCAST_START(object, bar, unit)
 	
+	lagbox:Hide()
+	lagtext:Hide()
+	timeDiff = nil
 	local startTime, endTime = bar.startTime, bar.endTime
-	if not sendTime or not endTime then return end
-	
-	timeDiff = GetTime() - sendTime
+	local sent = sendTime
+	if sentSpell and bar.spell ~= sentSpell then sent = nil end
+	if sentID and bar.castID and sentID ~= 0 and bar.castID ~= 0 and sentID ~= bar.castID then sent = nil end
+	sendTime, sentSpell, sentID = nil, nil, nil
+	if not sent or not endTime or bar.isTradeSkill then return end
 	local castlength = endTime - startTime
-	timeDiff = timeDiff > castlength and castlength or timeDiff
+	if castlength <= 0 or GetTime() - sent > castlength then return end
+	timeDiff = math.max(0, GetTime() - sent)
 	local perc = timeDiff / castlength
 	
 	lagbox:ClearAllPoints()
@@ -133,7 +152,7 @@ function Latency:UNIT_SPELLCAST_START(object, bar, unit)
 	end
 	lagbox:SetDrawLayer(side == "LEFT" and "OVERLAY" or "BACKGROUND")
 	lagbox:SetPoint(side, Player.Bar.Bar, side)
-	lagbox:SetWidth(Player.db.profile.w * perc)
+	lagbox:SetWidth(Player.Bar.Bar:GetWidth() * perc)
 	lagbox:Show()
 	
 	if db.lagtext then
@@ -171,7 +190,7 @@ end
 function Latency:UNIT_SPELLCAST_DELAYED(object, bar, unit)
 	self.hooks[object].UNIT_SPELLCAST_DELAYED(object, bar, unit)
 
-	if db.lagembed then
+	if db.lagembed and timeDiff then
 		local startTime = bar.startTime - timeDiff + db.lagpadding
 		bar.startTime = startTime
 		local endTime = bar.endTime - timeDiff + db.lagpadding
@@ -179,10 +198,13 @@ function Latency:UNIT_SPELLCAST_DELAYED(object, bar, unit)
 	end
 end
 
-function Latency:UNIT_SPELLCAST_INTERRUPTED(event, unit)
+function Latency:UNIT_SPELLCAST_INTERRUPTED(event, unit, spell, _, lineID)
 	if unit ~= "player" and unit ~= "vehicle" then
 		return
 	end
+	self:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell, nil, lineID)
+	if lineID and Player.Bar.castID and lineID ~= Player.Bar.castID then return end
+	timeDiff = nil
 	lagbox:Hide()
 	lagtext:Hide()
 end
@@ -190,7 +212,7 @@ end
 function Latency:ApplySettings()
 	db = self.db.profile
 	if lagbox and self:IsEnabled() then
-		lagbox:SetHeight(Player.Bar.Bar:GetHeight())
+		lagbox:SetHeight(Player.db.profile.h)
 		lagbox:SetTexture(media:Fetch("statusbar", Player.db.profile.texture))
 		lagbox:SetAlpha(db.lagalpha)
 		lagbox:SetVertexColor(unpack(db.lagcolor))
