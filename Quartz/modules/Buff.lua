@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -22,8 +22,8 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 local MODNAME = "Buff"
 local Buff = Quartz3:NewModule(MODNAME, "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0")
 local Player = Quartz3:GetModule("Player")
-local Focus = Quartz3:GetModule("Focus")
-local Target = Quartz3:GetModule("Target")
+local Focus = Quartz3:GetModule("Focus", true)
+local Target = Quartz3:GetModule("Target", true)
 
 local TimeFmt = Quartz3.Util.TimeFormat
 
@@ -32,20 +32,18 @@ local lsmlist = AceGUIWidgetLSMlists
 
 ----------------------------
 -- Upvalues
--- GLOBALS: 
+-- GLOBALS:
 local CreateFrame, GetTime, UIParent = CreateFrame, GetTime, UIParent
 local UnitIsUnit, UnitBuff, UnitDebuff = UnitIsUnit, UnitBuff, UnitDebuff
-local unpack, pairs, next, unpack, sort = unpack, pairs, next, unpack, sort
-
-
+local unpack, pairs, next, sort = unpack, pairs, next, sort
 
 local targetlocked = true
 local focuslocked = true
 
 local OnUpdate
-local showicons
+local showicons = false
 
-local db, getOptions
+local db
 
 local defaults = {
 	profile = {
@@ -55,59 +53,59 @@ local defaults = {
 		targetfixedduration = 0,
 		targeticons = true,
 		targeticonside = "right",
-		
+
 		targetanchor = "player",--L["Free"], L["Target"], L["Focus"]
 		targetx = 500,
 		targety = 350,
 		targetgrowdirection = "up", --L["Down"]
 		targetposition = "topright",
-		
+
 		targetgap = 1,
 		targetspacing = 1,
 		targetoffset = 3,
-		
+
 		targetwidth = 120,
 		targetheight = 12,
-		
+
 		focus = true,
 		focusbuffs = true,
 		focusdebuffs = true,
 		focusfixedduration = 0,
 		focusicons = true,
 		focusiconside = "left",
-		
+
 		focusanchor = "player",--L["Free"], L["Target"], L["Focus"]
 		focusx = 400,
 		focusy = 350,
 		focusgrowdirection = "up", --L["Down"]
 		focusposition = "bottomleft",
-		
+
 		focusgap = 1,
 		focusspacing = 1,
 		focusoffset = 3,
-		
+
 		focuswidth = 120,
 		focusheight = 12,
-		
+
 		buffnametext = true,
 		bufftimetext = true,
-		
+
 		bufftexture = "LiteStep",
 		bufffont = "Friz Quadrata TT",
 		bufffontsize = 9,
 		buffalpha = 1,
-		
+
 		buffcolor = {0,0.49, 1},
-		
+
 		debuffsbytype = true,
 		debuffcolor = {1.0, 0.7, 0},
 		Poison = {0, 1, 0},
 		Magic = {0, 0, 1},
 		Disease = {.55, .15, 0},
 		Curse = {1, 0, 1},
-		
+
 		bufftextcolor = {1,1,1},
-		
+
 		timesort = true,
 	}
 }
@@ -116,7 +114,7 @@ do
 	function OnUpdate(frame)
 		local currentTime = GetTime()
 		local endTime = frame.endTime
-		if currentTime >= endTime then
+		if currentTime > endTime then
 			Buff:UpdateBars()
 		else
 			local remaining = (currentTime - frame.startTime)
@@ -136,7 +134,7 @@ end
 
 local framefactory = {
 	__index = function(t,k)
-		local bar = CreateFrame("StatusBar", nil, UIParent)
+		local bar = Quartz3:CreateStatusBar(nil, UIParent)
 		t[k] = bar
 		bar:SetFrameStrata("MEDIUM")
 		bar:Hide()
@@ -173,27 +171,27 @@ do
 		["rightup"] = L["Right (grow up)"],
 		["rightdown"] = L["Right (grow down)"],
 	}
-	
+
 	local function hidedebuffsbytype()
 		return not db.debuffsbytype
 	end
-	
+
 	local function hidedebuffsnottype()
 		return db.debuffsbytype
 	end
-	
+
 	local function gettargetfreeoptionshidden()
 		return db.targetanchor ~= "free"
 	end
-	
+
 	local function gettargetnotfreeoptionshidden()
 		return db.targetanchor == "free"
 	end
-	
+
 	local function targetdragstart()
 		targetbars[1]:StartMoving()
 	end
-	
+
 	local function targetdragstop()
 		db.targetx = targetbars[1]:GetLeft()
 		db.targety = targetbars[1]:GetBottom()
@@ -219,7 +217,7 @@ do
 	local function focusnothing()
 		focusbars[1]:SetAlpha(db.buffalpha)
 	end
-	
+
 	local function setOpt(info, value)
 		db[info.arg or info[#info]] = value
 		Buff:ApplySettings()
@@ -228,7 +226,7 @@ do
 	local function getOpt(info)
 		return db[info.arg or info[#info]]
 	end
-	
+
 	local function setOptFocus(info, value)
 		db[info.arg or ("focus"..info[#info])] = value
 		Buff:ApplySettings()
@@ -237,7 +235,7 @@ do
 	local function getOptFocus(info)
 		return db[info.arg or ("focus"..info[#info])]
 	end
-	
+
 	local function setOptTarget(info, value)
 		db[info.arg or ("target"..info[#info])] = value
 		Buff:ApplySettings()
@@ -257,7 +255,7 @@ do
 
 	local options
 	function getOptions()
-		if not options then 
+		if not options then
 			options = {
 				type = "group",
 				name = L["Buff"],
@@ -576,7 +574,6 @@ do
 								name = L["Gap"],
 								desc = L["Tweak the vertical position of the bars for your %s"]:format(L["Target"]),
 								min = -35, max = 35, step = 1,
-								order = 101,
 								hidden = gettargetnotfreeoptionshidden,
 								order = 104,
 							},
@@ -649,7 +646,7 @@ do
 							},
 							bufftexture = {
 								type = "select",
-								dialogControl = "LSM30_Statusbar", 
+								dialogControl = "LSM30_Statusbar",
 								name = L["Texture"],
 								desc = L["Set the buff bar Texture"],
 								values = lsmlist.statusbar,
@@ -778,11 +775,10 @@ function Buff:OnInitialize()
 end
 
 function Buff:OnEnable()
-	-- Не копить UNIT_AURA по 0,5 с: в рейде событие идёт непрерывно, и полоски цели появляются с задержкой.
-	self:RegisterEvent("UNIT_AURA")
+	self:RegisterBucketEvent("UNIT_AURA", 0.5)
 	self:RegisterEvent("PLAYER_TARGET_CHANGED", "UpdateBars")
 	self:RegisterEvent("PLAYER_FOCUS_CHANGED", "UpdateBars")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
 		if mtype == "statusbar" then
 			for i, v in pairs(targetbars) do
 				v:SetStatusBarTexture(media:Fetch("statusbar", override))
@@ -793,13 +789,13 @@ function Buff:OnEnable()
 		end
 	end)
 
-	media.RegisterCallback(self, "LibSharedMedia_Registered", function(_, mtype, key)
-		if mtype == "statusbar" and key == db.bufftexture then
+	media.RegisterCallback(self, "LibSharedMedia_Registered", function(mtype, key)
+		if mtype == "statusbar" and key == self.config.bufftexture then
 			for i, v in pairs(targetbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", db.bufftexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.bufftexture))
 			end
 			for i, v in pairs(focusbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", db.bufftexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.bufftexture))
 			end
 		end
 	end)
@@ -808,10 +804,6 @@ function Buff:OnEnable()
 end
 
 function Buff:OnDisable()
-	if self.autoUpdateTimer then
-		self:CancelTimer(self.autoUpdateTimer, true)
-		self.autoUpdateTimer = nil
-	end
 	targetbars[1].Hide = nil
 	targetbars[1]:EnableMouse(false)
 	targetbars[1]:SetScript("OnDragStart", nil)
@@ -832,12 +824,20 @@ function Buff:OnDisable()
 	media.UnregisterCallback(self, "LibSharedMedia_Registered")
 end
 
-function Buff:UNIT_AURA(event, unit)
-	if unit == "target" or (unit and UnitIsUnit("target", unit)) then
+function Buff:UNIT_AURA(units)
+	if type(units) ~= "table" then
 		self:UpdateTargetBars()
-	end
-	if unit == "focus" or (unit and UnitIsUnit("focus", unit)) then
 		self:UpdateFocusBars()
+		return
+	end
+
+	for unit in pairs(units) do
+		if unit == "target" then
+			self:UpdateTargetBars()
+		end
+		if unit == "focus" or UnitIsUnit("focus", unit) then
+			self:UpdateFocusBars()
+		end
 	end
 end
 
@@ -867,7 +867,7 @@ do
 		tbl.isbuff, tbl.dispeltype = nil, nil
 		tblCache[tbl] = true
 	end
-	
+
 	local function mysort(a,b)
 		if db.timesort then
 			if a.isbuff == b.isbuff then
@@ -883,7 +883,7 @@ do
 			end
 		end
 	end
-	
+
 	local tmp = {}
 	local called = false -- prevent recursive calls when new bars are created.
 	function Buff:UpdateTargetBars()
@@ -897,13 +897,13 @@ do
 				tmp[k] = del(tmp[k])
 			end
 			if db.targetbuffs then
-				for i = 1, 255 do
-					local name, rank, texture, applications, _, duration, expirationTime, caster = UnitBuff("target", i)
-					local remaining = (expirationTime or 0) - currentTime
+				for i = 1, 32 do
+					local name, texture, applications, _, duration, expirationTime, caster = UnitBuff("target", i)
+					local remaining = expirationTime and (expirationTime - GetTime()) or nil
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -911,18 +911,18 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.isbuff = true
-						t.applications = applications or 0
+						t.applications = applications
 					end
 				end
 			end
 			if db.targetdebuffs then
-				for i = 1, 255 do
-					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("target", i)
-					local remaining = (expirationTime or 0) - currentTime
+				for i = 1, 40 do
+					local name, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("target", i)
+					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -930,7 +930,7 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.dispeltype = dispeltype
-						t.applications = applications or 0
+						t.applications = applications
 					end
 				end
 			end
@@ -960,7 +960,7 @@ do
 				else
 					if db.debuffsbytype then
 						local dispeltype = v.dispeltype
-						if type(db[dispeltype]) == "table" then
+						if dispeltype then
 							bar:SetStatusBarColor(unpack(db[dispeltype]))
 						else
 							bar:SetStatusBarColor(unpack(db.debuffcolor))
@@ -1005,13 +1005,13 @@ do
 				tmp[k] = del(tmp[k])
 			end
 			if db.focusbuffs then
-				for i = 1, 255 do
-					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitBuff("focus", i)
-					local remaining = (expirationTime or 0) - currentTime
+				for i = 1, 32 do
+					local name, texture, applications, dispeltype, duration, expirationTime, caster = UnitBuff("focus", i)
+					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -1019,18 +1019,18 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.isbuff = true
-						t.applications = applications or 0
+						t.applications = applications
 					end
 				end
 			end
 			if db.focusdebuffs then
-				for i = 1, 255 do
-					local name, rank, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("focus", i)
-					local remaining = (expirationTime or 0) - currentTime
+				for i = 1, 40 do
+					local name, texture, applications, dispeltype, duration, expirationTime, caster = UnitDebuff("focus", i)
+					local remaining =  expirationTime and (expirationTime - GetTime()) or nil
 					if not name then
 						break
 					end
-					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration and duration > 0 and remaining > 0 then
+					if (caster=="player" or caster=="pet" or caster=="vehicle") and duration > 0 then
 						local t = new()
 						tmp[#tmp+1] = t
 						t.name = name
@@ -1038,7 +1038,7 @@ do
 						t.duration = duration
 						t.remaining = remaining
 						t.dispeltype = dispeltype
-						t.applications = applications or 0
+						t.applications = applications
 					end
 				end
 			end
@@ -1068,7 +1068,7 @@ do
 				else
 					if db.debuffsbytype then
 						local dispeltype = v.dispeltype
-						if type(db[dispeltype]) == "table" then
+						if dispeltype then
 							bar:SetStatusBarColor(unpack(db[dispeltype]))
 						else
 							bar:SetStatusBarColor(unpack(db.debuffcolor))
@@ -1104,7 +1104,7 @@ do
 	end
 end
 do
-	local function apply(unit, i, bar, db, direction)
+	local function apply(unit, i, bar, direction)
 		local bars, position, icons, iconside, gap, spacing, offset, anchor, x, y, grow, height, width
 		local qpdb = Player.db.profile
 		if unit == "target" then
@@ -1138,13 +1138,11 @@ do
 		end
 		bar:ClearAllPoints()
 		bar:SetStatusBarTexture(media:Fetch("statusbar", db.bufftexture))
-		bar:GetStatusBarTexture():SetHorizTile(false)
-		bar:GetStatusBarTexture():SetVertTile(false)
 		bar:SetWidth(width)
 		bar:SetHeight(height)
 		bar:SetScale(qpdb.scale)
 		bar:SetAlpha(db.buffalpha)
-		
+
 		if anchor == "free" then
 			if i == 1 then
 				bar:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
@@ -1163,14 +1161,14 @@ do
 		else
 			if i == 1 then
 				local anchorframe
-				if anchor == "focus" and Focus.Bar then
+				if anchor == "focus" and Focus and Focus.Bar then
 					anchorframe = Focus.Bar
-				elseif anchor == "target" and Target.Bar then
+				elseif anchor == "target" and Target and Target.Bar then
 					anchorframe = Target.Bar
 				else -- L["Player"]
 					anchorframe = Player.Bar
 				end
-				
+
 				if position == "top" then
 					direction = 1
 					bar:SetPoint("BOTTOM", anchorframe, "TOP", 0, gap)
@@ -1234,7 +1232,7 @@ do
 				end
 			end
 		end
-		
+
 		local timetext = bar.timetext
 		if db.bufftimetext then
 			timetext:Show()
@@ -1251,12 +1249,12 @@ do
 		timetext:SetTextColor(unpack(db.bufftextcolor))
 		timetext:SetNonSpaceWrap(false)
 		timetext:SetHeight(height)
-		
+
 		local temptext = timetext:GetText()
 		timetext:SetText("10.0")
 		local normaltimewidth = timetext:GetStringWidth()
 		timetext:SetText(temptext)
-		
+
 		local text = bar.text
 		if db.buffnametext then
 			text:Show()
@@ -1277,7 +1275,7 @@ do
 		text:SetTextColor(unpack(db.bufftextcolor))
 		text:SetNonSpaceWrap(false)
 		text:SetHeight(height)
-		
+
 		local icon = bar.icon
 		if icons then
 			icon:Show()
@@ -1293,7 +1291,7 @@ do
 		else
 			icon:Hide()
 		end
-		
+
 		return direction
 	end
 	function Buff:ApplySettings()
@@ -1313,11 +1311,11 @@ do
 				focusbars[1]:SetScript("OnDragStop", nil)
 			end
 			for i, v in pairs(targetbars) do
-				direction = apply("target", i, v, db, direction)
+				direction = apply("target", i, v, direction)
 			end
 			direction = nil
 			for i, v in pairs(focusbars) do
-				direction = apply("focus", i, v, db, direction)
+				direction = apply("focus", i, v, direction)
 			end
 			self:UpdateBars()
 		end

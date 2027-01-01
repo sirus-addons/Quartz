@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -22,6 +22,9 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 local MODNAME = "Pet"
 local Pet = Quartz3:NewModule(MODNAME, "AceEvent-3.0")
 
+local WOW_INTERFACE_VER = select(4, GetBuildInfo())
+local WoWRetail = WOW_INTERFACE_VER >= 100000
+
 ----------------------------
 -- Upvalues
 -- GLOBALS: PetCastingBarFrame
@@ -32,7 +35,7 @@ local defaults = {
 	profile = Quartz3:Merge(Quartz3.CastBarTemplate.defaults,
 	{
 		hideblizz = true,
-		
+
 		--x =  -- applied automatically in :ApplySettings()
 		y = 300,
 		h = 18,
@@ -78,18 +81,42 @@ end
 function Pet:OnEnable()
 	self.Bar:RegisterEvents()
 	self:ApplySettings()
-	self.Bar:UpdateUnit()
 end
 
 function Pet:OnDisable()
 	self.Bar:UnregisterEvents()
-	self.Bar:HideBlizzard(false)
+	self.Bar:Hide()
 end
 
 function Pet:ApplySettings()
 	db = self.db.profile
 
-	self.Bar:HideBlizzard(self:IsEnabled() and db.hideblizz)
+	-- obey the hideblizz setting no matter if disabled or not
+	if db.hideblizz then
+		PetCastingBarFrame.RegisterEvent = function() end
+		PetCastingBarFrame:UnregisterAllEvents()
+		PetCastingBarFrame:Hide()
+	else
+		PetCastingBarFrame.RegisterEvent = nil
+		PetCastingBarFrame:UnregisterAllEvents()
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_START", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_DELAYED", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", "pet")
+		PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "pet")
+		if WoWRetail then
+			PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", "pet")
+			PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_UPDATE", "pet")
+			PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", "pet")
+			PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTIBLE", "pet")
+			PetCastingBarFrame:RegisterUnitEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "pet")
+		end
+		PetCastingBarFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+		PetCastingBarFrame:RegisterEvent("UNIT_PET")
+	end
 
 	self.Bar:SetConfig(db)
 	if self:IsEnabled() then

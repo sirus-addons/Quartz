@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -40,9 +40,9 @@ local defaults = {
 		gcdheight = 4,
 		gcdposition = "bottom",
 		gcdgap = -4,
-		
+
 		deplete = false,
-		
+
 		x = 500,
 		y = 300,
 	}
@@ -74,7 +74,7 @@ end
 function GCD:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["GCD"])
 end
@@ -83,8 +83,6 @@ function GCD:OnEnable()
 	--self:RegisterEvent("UNIT_SPELLCAST_SENT","CheckGCD")
 	self:RegisterEvent("UNIT_SPELLCAST_START","CheckGCD")
 	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED","CheckGCD")
-	self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START","CheckGCD")
-	self:RegisterEvent("SPELL_UPDATE_COOLDOWN","CheckGCD")
 	if not gcdbar then
 		gcdbar = CreateFrame("Frame", "Quartz3GCDBar", UIParent)
 		gcdbar:SetFrameStrata("HIGH")
@@ -93,7 +91,7 @@ function GCD:OnEnable()
 		gcdbar:SetMovable(true)
 		gcdbar:RegisterForDrag("LeftButton")
 		gcdbar:SetClampedToScreen(true)
-		
+
 		gcdspark = gcdbar:CreateTexture(nil, "ARTWORK")
 		gcdbar:Hide()
 	end
@@ -104,14 +102,14 @@ function GCD:OnDisable()
 	gcdbar:Hide()
 end
 
-function GCD:CheckGCD(event, unit, spell, _, _, spellID)
-	if event ~= "SPELL_UPDATE_COOLDOWN" and unit ~= "player" and unit ~= "vehicle" then return end
-	local start, dur = GetSpellCooldown(61304)
-	if (not dur or dur == 0) and (spellID or spell) then start, dur = GetSpellCooldown(spellID or spell) end
-	if start and dur and dur > 0 and dur <= 1.5 and start + dur > GetTime() then
-		starttime, duration = start, dur
-		gcdbar:Show()
-		OnUpdate()
+function GCD:CheckGCD(event, unit, guid, spell)
+	if unit == "player" then
+		local start, dur = GetSpellCooldown(spell)
+		if dur and dur > 0 and dur <= 1.5 then
+			starttime = start
+			duration = dur
+			gcdbar:Show()
+		end
 	end
 end
 
@@ -120,7 +118,7 @@ function GCD:ApplySettings()
 	if gcdbar and self:IsEnabled() then
 		gcdbar:ClearAllPoints()
 		gcdbar:SetHeight(db.gcdheight)
-		gcdbar_width = Player.db.profile.w
+		gcdbar_width = Player.Bar:GetWidth() - 8
 		gcdbar:SetWidth(gcdbar_width)
 		gcdbar:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
 		gcdbar:SetBackdropColor(0,0,0)
@@ -133,7 +131,7 @@ function GCD:ApplySettings()
 		else -- L["Free"]
 			gcdbar:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.x, db.y)
 		end
-		
+
 		gcdspark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
 		gcdspark:SetVertexColor(unpack(db.sparkcolor))
 		gcdspark:SetBlendMode("ADD")
@@ -154,11 +152,11 @@ do
 		db.y = gcdbar:GetBottom()
 		gcdbar:StopMovingOrSizing()
 	end
-	
+
 	local function hiddennofree()
 		return db.gcdposition ~= "free"
 	end
-	
+
 	local function setOpt(info, value)
 		db[info[#info]] = value
 		GCD:ApplySettings()

@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -22,8 +22,8 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 local MODNAME = "Mirror"
 local Mirror = Quartz3:NewModule(MODNAME, "AceHook-3.0", "AceEvent-3.0", "AceTimer-3.0")
 local Player = Quartz3:GetModule("Player")
-local Focus = Quartz3:GetModule("Focus")
-local Target = Quartz3:GetModule("Target")
+local Focus = Quartz3:GetModule("Focus", true)
+local Target = Quartz3:GetModule("Target", true)
 
 local TimeFmt = Quartz3.Util.TimeFormat
 
@@ -40,6 +40,7 @@ local UnitHealth = UnitHealth
 local pairs, unpack, next, wipe, error = pairs, unpack, next, wipe, error
 local table_sort = table.sort
 
+local WoWClassic = (WOW_PROJECT_ID == WOW_PROJECT_CLASSIC)
 
 local gametimebase, gametimetostart
 local lfgshowbase, readycheckshowbase, readycheckshowduration
@@ -53,29 +54,29 @@ local defaults = {
 	profile = {
 		mirroricons = true,
 		mirroriconside = "left",
-		
+
 		mirroranchor = "player",--L["Free"], L["Target"], L["Focus"]
-		
+
 		mirrorx = 500,
 		mirrory = 700,
 		mirrorgrowdirection = "up", --L["Down"]
-		
+
 		mirrorposition = "topleft",
-		
+
 		mirrorgap = 1,
 		mirrorspacing = 1,
 		mirroroffset = 3,
-		
+
 		mirrornametext = true,
 		mirrortimetext = true,
-		
+
 		mirrortexture = "LiteStep",
 		mirrorwidth = 120,
 		mirrorheight = 12,
 		mirrorfont = "Friz Quadrata TT",
 		mirrorfontsize = 9,
 		mirroralpha = 1,
-		
+
 		mirrortextcolor = {1, 1, 1},
 		BREATH = {0, 0.5, 1},
 		EXHAUSTION = {1.00, 0.9, 0},
@@ -108,9 +109,9 @@ local icons = {
 	BREATH = "Interface\\Icons\\Spell_Shadow_DemonBreath",
 	EXHAUSTION = "Interface\\Icons\\Ability_Suffocate",
 	FEIGNDEATH = "Interface\\Icons\\Ability_Rogue_FeignDeath",
-	CAMP = "Interface\\Icons\\INV_Misc_GroupLooking",
+	CAMP = WoWClassic and "" or "Interface\\Icons\\INV_Misc_GroupLooking",
 	DEATH = "Interface\\Icons\\Ability_Vanish",
-	QUIT = "Interface\\Icons\\INV_Misc_GroupLooking",
+	QUIT = WoWClassic and "" or "Interface\\Icons\\INV_Misc_GroupLooking",
 	DUEL_OUTOFBOUNDS = "Interface\\Icons\\Ability_Rogue_Sprint",
 	INSTANCE_BOOT = "Interface\\Icons\\INV_Misc_Rune_01",
 	CONFIRM_SUMMON = "Interface\\Icons\\Spell_Shadow_Twilight",
@@ -164,9 +165,8 @@ end})
 local mirrorOnUpdate, fakeOnUpdate
 do
 	function mirrorOnUpdate(frame)
-		local progress = GetMirrorTimerProgress(frame.mode)
-		if not progress then return Mirror:UpdateBars() end
-		progress = math.max(0, math.min(progress / 1000, frame.duration))
+		local progress = GetMirrorTimerProgress(frame.mode) / 1000
+		progress = progress > frame.duration and frame.duration or progress
 		frame:SetValue(progress)
 		frame.TimeText:SetFormattedText(TimeFmt(progress))
 	end
@@ -182,7 +182,7 @@ do
 			end
 		end
 
-		if currentTime >= endTime then
+		if currentTime > endTime then
 			Mirror:UpdateBars()
 		else
 			local remaining = currentTime - frame.startTime
@@ -194,8 +194,8 @@ end
 
 local mirrorbars = setmetatable({}, {
 	__index = function(t,k)
-		if k == nil then return end
-		local bar = CreateFrame("StatusBar", nil, UIParent)
+		if k == nil then return nil end
+		local bar = Quartz3:CreateStatusBar("QuartzMirrorBar" .. tostring(k), UIParent)
 		t[k] = bar
 		bar:SetFrameStrata("MEDIUM")
 		bar:Hide()
@@ -217,14 +217,13 @@ local mirrorbars = setmetatable({}, {
 function Mirror:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["Mirror"])
 
 end
 
 function Mirror:OnEnable()
-	self:RegisterEvent("PLAYER_ENTERING_WORLD", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_PAUSE", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_START", "UpdateBars")
 	self:RegisterEvent("MIRROR_TIMER_STOP", "UpdateBars")
@@ -233,12 +232,12 @@ function Mirror:OnEnable()
 	self:RegisterMessage("Quartz3Mirror_UpdateCustom", "UpdateBars")
 	self:RegisterEvent("CHAT_MSG_BG_SYSTEM_NEUTRAL")
 	self:RegisterEvent("LFG_PROPOSAL_SHOW")
-	self:RegisterEvent("READY_CHECK")
-	self:RegisterEvent("READY_CHECK_FINISHED")
 	self:RegisterEvent("LFG_PROPOSAL_FAILED", "LFG_PROPOSAL_End")
 	self:RegisterEvent("LFG_PROPOSAL_SUCCEEDED", "LFG_PROPOSAL_End")
+	self:RegisterEvent("READY_CHECK")
+	self:RegisterEvent("READY_CHECK_FINISHED")
 	self:SecureHook("StaticPopup_Show", "UpdateBars")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
 		if mtype == "statusbar" then
 			for i, v in pairs(mirrorbars) do
 				v:SetStatusBarTexture(media:Fetch("statusbar", override))
@@ -246,10 +245,10 @@ function Mirror:OnEnable()
 		end
 	end)
 
-	media.RegisterCallback(self, "LibSharedMedia_Registered", function(_, mtype, key)
-		if mtype == "statusbar" and key == db.mirrortexture then
+	media.RegisterCallback(self, "LibSharedMedia_Registered", function(mtype, key)
+		if mtype == "statusbar" and key == self.config.mirrortexture then
 			for i, v in pairs(mirrorbars) do
-				v:SetStatusBarTexture(media:Fetch("statusbar", db.mirrortexture))
+				v:SetStatusBarTexture(media:Fetch("statusbar", self.config.mirrortexture))
 			end
 		end
 	end)
@@ -268,11 +267,11 @@ function Mirror:OnDisable()
 		v:SetScript("OnUpdate", nil)
 	end
 
-	if self.updateMirrorBar then
-		self:CancelTimer(self.updateMirrorBar, true)
-		self.updateMirrorBar = nil
+	for i = 1, 3 do
+		_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_PAUSE")
+		_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_STOP")
 	end
-	Quartz3:HideBlizzardTimers(false)
+	UIParent:RegisterEvent("MIRROR_TIMER_START")
 
 	media.UnregisterCallback(self, "LibSharedMedia_SetGlobal")
 	media.UnregisterCallback(self, "LibSharedMedia_Registered")
@@ -289,11 +288,11 @@ do
 		wipe(tbl)
 		tblCache[tbl] = true
 	end
-	
+
 	local function sort(a,b)
 		return a.name < b.name
 	end
-	
+
 	local tmp = {}
 	local reztimermax = 0
 	local function update()
@@ -302,7 +301,7 @@ do
 		for k in pairs(tmp) do
 			tmp[k] = del(tmp[k])
 		end
-		
+
 		if db.showpvp then
 			if gametimebase then
 				local endTime = gametimebase + gametimetostart
@@ -354,10 +353,10 @@ do
 		if db.showmirror then
 			for i = 1, MIRRORTIMER_NUMTIMERS do
 				local timer, value, maxvalue, scale, paused, label = GetMirrorTimerInfo(i)
-				if timer and timer ~= "UNKNOWN" and maxvalue and maxvalue > 0 then
+				if timer ~= "UNKNOWN" then
 					local t = new()
 					tmp[#tmp+1] = t
-					t.name = label or timer
+					t.name = label
 					t.texture = icons[timer]
 					t.mode = timer
 					t.duration = maxvalue / 1000
@@ -365,7 +364,7 @@ do
 				end
 			end
 		end
-		
+
 		if db.showstatic then
 			local recoverydelay = GetCorpseRecoveryDelay()
 			if recoverydelay > 0 and UnitHealth("player") < 2 then
@@ -385,29 +384,29 @@ do
 			else
 				reztimermax = 0
 			end
-			
+
 			for i = 1, 4 do
 				local popup = _G["StaticPopup"..i]
 				local which = popup.which
 				local timeleft = popup.timeleft
 				local name = popups[which]
-				
+
 				--special case for a timered rez
 				if which == "RESURRECT_NO_SICKNESS" then
-					if timeleft and timeleft > 60 then
+					if timeleft > 60 then
 						name = nil
 					end
 				end
-				
+
 				if popup:IsVisible() and name and timeleft and timeleft > 0 then
 					local t = new()
 					tmp[#tmp+1] = t
 					t.name = name
 					t.texture = icons[which]
 					t.mode = which
-					local timeout = StaticPopupDialogs[which] and StaticPopupDialogs[which].timeout
+					local timeout = StaticPopupDialogs[which].timeout
 					if not timeout or timeout == 0 then
-						timeout = timeoutoverrides[which] or timeleft
+						timeout = timeoutoverrides[which]
 					end
 					t.startTime = currentTime - (timeout - timeleft)
 					t.endTime = currentTime + timeleft
@@ -416,11 +415,14 @@ do
 				end
 			end
 		end
-		
+
 		local external = Mirror.ExternalTimers
 		for name, v in pairs(external) do
 			local endTime = v.endTime
-			if type(v.startTime) == "number" and type(endTime) == "number" and endTime > currentTime and endTime > v.startTime then
+			if not v.startTime or not endTime then
+				error("bad custom table")
+			end
+			if endTime > currentTime then
 				local t = new()
 				tmp[#tmp+1] = t
 				t.name = name
@@ -436,7 +438,7 @@ do
 				external[name] = del(v)
 			end
 		end
-		
+
 		table_sort(tmp, sort)
 		local maxindex = 0
 		for k=1,#tmp do
@@ -468,7 +470,7 @@ do
 				bar.duration = duration
 				bar:Show()
 				bar:SetScript("OnUpdate", mirrorOnUpdate)
-				bar:SetStatusBarColor(unpack(type(db[v.mode]) == "table" and db[v.mode] or db.BREATH))
+				bar:SetStatusBarColor(unpack(db[v.mode]))
 			end
 		end
 		for i = maxindex+1, #mirrorbars do
@@ -476,9 +478,9 @@ do
 			mirrorbars[i]:SetScript("OnUpdate", nil)
 		end
 	end
-	
+
 	function Mirror:UpdateBars()
-		if self:IsEnabled() and not self.updateMirrorBar then
+		if not self.updateMirrorBar then
 			self.updateMirrorBar = self:ScheduleTimer(update, 0) -- API funcs dont return helpful crap until after the event.
 		end
 	end
@@ -507,7 +509,7 @@ function Mirror:LFG_PROPOSAL_End(event, msg)
 end
 function Mirror:READY_CHECK(event, msg, duration)
 	readycheckshowbase = GetTime()
-	readycheckshowduration = tonumber(duration) or timeoutoverrides.READYCHECK
+	readycheckshowduration = duration
 	self:UpdateBars()
 end
 function Mirror:READY_CHECK_FINISHED(event, msg)
@@ -515,26 +517,24 @@ function Mirror:READY_CHECK_FINISHED(event, msg)
 	self:UpdateBars()
 end
 do
-	local function apply(i, bar, db, direction)
+	local function apply(i, bar, direction)
 		local position, showicons, iconside, gap, spacing, offset
-		local qpdb = Player.db.profile 
-		
+		local qpdb = Player.db.profile
+
 		position = db.mirrorposition
 		showicons = db.mirroricons
 		iconside = db.mirroriconside
 		gap = db.mirrorgap
 		spacing = db.mirrorspacing
 		offset = db.mirroroffset
-		
+
 		bar:ClearAllPoints()
 		bar:SetStatusBarTexture(media:Fetch("statusbar", db.mirrortexture))
-		bar:GetStatusBarTexture():SetHorizTile(false)
-		bar:GetStatusBarTexture():SetVertTile(false)
 		bar:SetWidth(db.mirrorwidth)
 		bar:SetHeight(db.mirrorheight)
 		bar:SetScale(qpdb.scale)
 		bar:SetAlpha(db.mirroralpha)
-		
+
 		if db.mirroranchor == "free" then
 			if i == 1 then
 				bar:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.mirrorx, db.mirrory)
@@ -554,14 +554,14 @@ do
 			if i == 1 then
 				local anchorframe
 				local anchor = db.mirroranchor
-				if anchor == "focus" and Focus.Bar then
+				if anchor == "focus" and Focus and Focus.Bar then
 					anchorframe = Focus.Bar
-				elseif anchor == "target" and Target.Bar then
+				elseif anchor == "target" and Target and Target.Bar then
 					anchorframe = Target.Bar
 				else -- L["Player"]
 					anchorframe = Player.Bar
 				end
-				
+
 				if position == "top" then
 					direction = 1
 					bar:SetPoint("BOTTOM", anchorframe, "TOP", 0, gap)
@@ -625,7 +625,7 @@ do
 				end
 			end
 		end
-		
+
 		local timetext = bar.TimeText
 		if db.mirrortimetext then
 			timetext:Show()
@@ -642,12 +642,12 @@ do
 		timetext:SetTextColor(unpack(db.mirrortextcolor))
 		timetext:SetNonSpaceWrap(false)
 		timetext:SetHeight(db.mirrorheight)
-		
+
 		local temptext = timetext:GetText()
 		timetext:SetText("10.0")
 		local normaltimewidth = timetext:GetStringWidth()
 		timetext:SetText(temptext)
-		
+
 		local text = bar.Text
 		if db.mirrornametext then
 			text:Show()
@@ -668,7 +668,7 @@ do
 		text:SetTextColor(unpack(db.mirrortextcolor))
 		text:SetNonSpaceWrap(false)
 		text:SetHeight(db.mirrorheight)
-		
+
 		local icon = bar.Icon
 		if showicons then
 			icon:Show()
@@ -684,7 +684,7 @@ do
 		else
 			icon:Hide()
 		end
-		
+
 		return direction
 	end
 
@@ -699,9 +699,21 @@ do
 				mirrorbars[1]:SetScript("OnDragStop", nil)
 			end
 			for i, v in pairs(mirrorbars) do
-				direction = apply(i, v, db, direction)
+				direction = apply(i, v, direction)
 			end
-			Quartz3:HideBlizzardTimers(db.hideblizzmirrors)
+			if db.hideblizzmirrors then
+				for i = 1, 3 do
+					_G["MirrorTimer"..i]:UnregisterAllEvents()
+					_G["MirrorTimer"..i]:Hide()
+				end
+				UIParent:UnregisterEvent("MIRROR_TIMER_START")
+			else
+				for i = 1, 3 do
+					_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_PAUSE")
+					_G["MirrorTimer"..i]:RegisterEvent("MIRROR_TIMER_STOP")
+				end
+				UIParent:RegisterEvent("MIRROR_TIMER_START")
+			end
 			db.RESURRECT_NO_TIMER = db.RESURRECT_NO_SICKNESS
 			self:UpdateBars()
 		end
@@ -712,11 +724,11 @@ do
 	local function getmirrorhidden()
 		return not db.showmirror
 	end
-	
+
 	local function getstatichidden()
 		return not db.showstatic
 	end
-	
+
 	local function getpvphidden()
 		return not db.showpvp
 	end
@@ -728,25 +740,25 @@ do
 	local function getfreeoptionshidden()
 		return db.mirroranchor ~= "free"
 	end
-	
+
 	local function getnotfreeoptionshidden()
 		return db.mirroranchor == "free"
 	end
-	
+
 	local function dragstart()
 		mirrorbars[1]:StartMoving()
 	end
-	
+
 	local function dragstop()
 		db.mirrorx = mirrorbars[1]:GetLeft()
 		db.mirrory = mirrorbars[1]:GetBottom()
 		mirrorbars[1]:StopMovingOrSizing()
 	end
-	
+
 	local function nothing()
 		mirrorbars[1]:SetAlpha(db.mirroralpha)
 	end
-	
+
 	local positions = {
 		["bottom"] = L["Bottom"],
 		["top"] = L["Top"],
@@ -759,7 +771,7 @@ do
 		["rightup"] = L["Right (grow up)"],
 		["rightdown"] = L["Right (grow down)"],
 	}
-	
+
 	local function setOpt(info, value)
 		db[info[#info]] = value
 		Mirror:ApplySettings()
@@ -808,14 +820,14 @@ do
 							mirroranchor = {
 								type = "select",
 								name = L["Anchor Frame"],
-								desc = L["Select where to anchor the mirror bars"],
+								desc = L["Select where to anchor the bars"],
 								values = {["player"] = L["Player"], ["free"] = L["Free"], ["target"] = L["Target"], ["focus"] = L["Focus"]},
 							},
 							-- free
 							mirrorlock = {
 								type = "toggle",
 								name = L["Lock"],
-								desc = L["Toggle mirror bar lock"],
+								desc = L["Toggle bar lock"],
 								get = function()
 									return locked
 								end,
@@ -842,7 +854,7 @@ do
 							mirrorgrowdirection = {
 								type = "select",
 								name = L["Grow Direction"],
-								desc = L["Set the grow direction of the mirror bars"],
+								desc = L["Set the grow direction of the bars"],
 								values = {["up"] = L["Up"], ["down"] = L["Down"]},
 								hidden = getfreeoptionshidden,
 								order = 102,
@@ -867,7 +879,7 @@ do
 							mirrorposition = {
 								type = "select",
 								name = L["Position"],
-								desc = L["Position the mirror bars"],
+								desc = L["Position the bars"],
 								values = positions,
 								hidden = getnotfreeoptionshidden,
 								order = 101,
@@ -875,7 +887,7 @@ do
 							mirrorgap = {
 								type = "range",
 								name = L["Gap"],
-								desc = L["Tweak the vertical position of the mirror bars"],
+								desc = L["Tweak the vertical position of the bars"],
 								min = -35, max = 35, step = 1,
 								hidden = getnotfreeoptionshidden,
 								order = 102,
@@ -883,7 +895,7 @@ do
 							mirroroffset = {
 								type = "range",
 								name = L["Offset"],
-								desc = L["Tweak the horizontal position of the mirror bars"],
+								desc = L["Tweak the horizontal position of the bars"],
 								min = -35, max = 35, step = 1,
 								hidden = getnotfreeoptionshidden,
 								order = 103,
@@ -891,7 +903,7 @@ do
 							mirrorspacing = {
 								type = "range",
 								name = L["Spacing"],
-								desc = L["Tweak the space between mirror bars"],
+								desc = L["Tweak the space between bars"],
 								min = -35, max = 35, step = 1,
 								order = 104,
 							},
@@ -903,13 +915,13 @@ do
 							mirroricons = {
 								type = "toggle",
 								name = L["Show Icons"],
-								desc = L["Show icons on mirror bars"],
+								desc = L["Show icons on the bars"],
 								order = 110,
 							},
 							mirroriconside = {
 								type = "select",
 								name = L["Icon Position"],
-								desc = L["Set the side of the mirror bar that the icon appears on"],
+								desc = L["Set the side of the bar that the icon appears on"],
 								values = {["left"] = L["Left"], ["right"] = L["Right"]},
 								order = 111,
 							},
@@ -917,7 +929,7 @@ do
 								type = "select",
 								dialogControl = "LSM30_Statusbar",
 								name = L["Texture"],
-								desc = L["Set the mirror bar Texture"],
+								desc = L["Set the bar Texture"],
 								values = lsmlist.statusbar,
 								order = 112,
 							},
@@ -929,21 +941,21 @@ do
 							mirrorwidth = {
 								type = "range",
 								name = L["Mirror Bar Width"],
-								desc = L["Set the width of the mirror bars"],
+								desc = L["Set the width of the bars"],
 								min = 50, max = 300, step = 1,
 								order = 114,
 							},
 							mirrorheight = {
 								type = "range",
 								name = L["Mirror Bar Height"],
-								desc = L["Set the height of the mirror bars"],
+								desc = L["Set the height of the bars"],
 								min = 4, max = 25, step = 1,
 								order = 115,
 							},
 							mirroralpha = {
 								type = "range",
 								name = L["Alpha"],
-								desc = L["Set the alpha of the mirror bars"],
+								desc = L["Set the alpha of the bars"],
 								min = 0.05, max = 1, bigStep = 0.05,
 								isPercent = true,
 								order = 116,
@@ -955,35 +967,35 @@ do
 							},
 							mirrornametext = {
 								type = "toggle",
-								name = L["Mirror Name Text"],
+								name = L["Name Text"],
 								desc = L["Display the names of Mirror Bar Types on their bars"],
 								order = 120,
 							},
 							mirrortimetext = {
 								type = "toggle",
-								name = L["Mirror Time Text"],
-								desc = L["Display the time remaining on mirror bars"],
+								name = L["Time Text"],
+								desc = L["Display the time remaining on the bars"],
 								order = 121,
 							},
 							mirrorfont = {
 								type = "select",
 								dialogControl = "LSM30_Font",
 								name = L["Font"],
-								desc = L["Set the font used in the mirror bars"],
+								desc = L["Set the font used in the bars"],
 								values = lsmlist.font,
 								order = 122,
 							},
 							mirrorfontsize = {
 								type = "range",
 								name = L["Font Size"],
-								desc = L["Set the font size for the mirror bars"],
+								desc = L["Set the font size for the bars"],
 								min = 3, max = 15, step = 1,
 								order = 123,
 							},
 							mirrortextcolor = {
 								type = "color",
 								name = L["Text Color"],
-								desc = L["Set the color of the text for the mirror bars"],
+								desc = L["Set the color of the text for the bars"],
 								get = getColor,
 								set = setColor,
 								order = 124,
