@@ -1,6 +1,6 @@
 ## Title: Quartz
 ## Interface: 50400
-## X-SIRUS-VERSION: 2
+## X-SIRUS-VERSION: 4
 ## Notes: Modular casting bar.
 ## Author: Nevcairiel, Nymbia, Qblolz (Sirus Reborn adaptation)
 ## Version: 3.7.4
