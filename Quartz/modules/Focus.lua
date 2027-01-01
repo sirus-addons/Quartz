@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -19,12 +19,18 @@
 local Quartz3 = LibStub("AceAddon-3.0"):GetAddon("Quartz3")
 local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 
+-- Focus is not available on all clients
+if not FocusFrameSpellBar then return end
+
 local MODNAME = "Focus"
 local Focus = Quartz3:NewModule(MODNAME, "AceEvent-3.0")
 
 ----------------------------
 -- Upvalues
 local UnitIsEnemy, UnitIsFriend, UnitIsUnit = UnitIsEnemy, UnitIsFriend, UnitIsUnit
+
+local WOW_INTERFACE_VER = select(4, GetBuildInfo())
+local WoWRetail = WOW_INTERFACE_VER >= 100000
 
 local db, getOptions
 
@@ -36,18 +42,32 @@ local defaults = {
 		h = 18,
 		w = 200,
 		texture = "LiteStep",
-		
+
 		showfriendly = true,
 		showhostile = true,
 		showtarget = true,
+
+		hideblizz = true,
 	})
 }
 
 do
+	local function setOpt(info, value)
+		db[info[#info]] = value
+		Focus:ApplySettings()
+	end
+
 	local options
 	function getOptions()
 		if not options then
 			options = Focus.Bar:CreateOptions()
+			options.args.hideblizz = {
+				type = "toggle",
+				name = L["Disable Blizzard Cast Bar"],
+				desc = L["Disable and hide the default UI's casting bar"],
+				set = setOpt,
+				order = 101,
+			}
 			options.args.showfriendly = {
 				type = "toggle",
 				name = L["Show for Friends"],
@@ -74,10 +94,10 @@ end
 function Focus:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["Focus"])
-	
+
 	self.Bar = Quartz3.CastBarTemplate:new(self, "focus", MODNAME, L["Focus"], db)
 end
 
@@ -97,7 +117,7 @@ function Focus:OnDisable()
 end
 
 function Focus:PreShowCondition(bar, unit)
-	if (not db.showfriendly and UnitIsFriend("player", unit)) or 
+	if (not db.showfriendly and UnitIsFriend("player", unit)) or
 	   (not db.showhostile and UnitIsEnemy("player", unit)) or
 	   (not db.showtarget and UnitIsUnit("target", unit)) then
 		return true
@@ -106,10 +126,40 @@ end
 
 function Focus:ApplySettings()
 	db = self.db.profile
-	
+
+	-- obey the hideblizz setting no matter if disabled or not
+	if db.hideblizz then
+		FocusFrameSpellBar.RegisterEvent = function() end
+		FocusFrameSpellBar:UnregisterAllEvents()
+		FocusFrameSpellBar:Hide()
+	else
+		FocusFrameSpellBar.RegisterEvent = nil
+		FocusFrameSpellBar:UnregisterAllEvents()
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_START", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_DELAYED", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", "focus")
+		FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "focus")
+		if WoWRetail then
+			FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", "focus")
+			FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_UPDATE", "focus")
+			FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", "focus")
+			FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTIBLE", "focus")
+			FocusFrameSpellBar:RegisterUnitEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "focus")
+		end
+
+		FocusFrameSpellBar:RegisterEvent("PLAYER_ENTERING_WORLD")
+		FocusFrameSpellBar:RegisterEvent("PLAYER_FOCUS_CHANGED")
+		FocusFrameSpellBar:RegisterEvent("CVAR_UPDATE")
+	end
+
 	self.Bar:SetConfig(db)
-	self.Bar:ApplySettings()
-	if self:IsEnabled() then self.Bar:UpdateUnit() end
+	if self:IsEnabled() then
+		self.Bar:ApplySettings()
+	end
 end
 
 function Focus:Unlock()

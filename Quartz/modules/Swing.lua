@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -29,23 +29,22 @@ local lsmlist = AceGUIWidgetLSMlists
 ----------------------------
 -- Upvalues
 local CreateFrame, GetTime, UIParent = CreateFrame, GetTime, UIParent
-local UnitClass, UnitAttackSpeed, UnitRangedDamage = UnitClass, UnitAttackSpeed, UnitRangedDamage
-local unpack = unpack
+local UnitClass, UnitDamage, UnitAttackSpeed, UnitRangedDamage = UnitClass, UnitDamage, UnitAttackSpeed, UnitRangedDamage
+local math_abs, bit_band, unpack = math.abs, bit.band, unpack
+local COMBATLOG_FILTER_ME = COMBATLOG_FILTER_ME
 
 local playerclass
 local autoshotname = GetSpellInfo(75)
 local slam = GetSpellInfo(1464)
-local swordprocname = GetSpellInfo(12281)
-local resetspells = {}
-for _, id in ipairs({845, 78, 6807, 2973, 56815}) do
-	local spell = GetSpellInfo(id)
-	if spell then resetspells[spell] = true end
-end
+
+local resetautoshotspells = {
+	--[GetSpellInfo(19434)] = true, -- Aimed Shot
+}
 
 local swingbar, swingbar_width, swingstatusbar, remainingtext, durationtext
 local swingmode -- nil is none, 0 is meleeing, 1 is autoshooting
 local starttime, duration
-local slamstart, swordspecproc
+local slamstart
 
 local db, getOptions
 
@@ -56,10 +55,10 @@ local defaults = {
 		swingheight = 4,
 		swingposition = "top",
 		swinggap = -4,
-		
+
 		durationtext = true,
 		remainingtext = true,
-		
+
 		x = 300,
 		y = 300,
 	}
@@ -71,7 +70,7 @@ local function OnUpdate()
 		local spent = GetTime() - starttime
 		remainingtext:SetFormattedText("%.1f", duration - spent)
 		local perc = spent / duration
-		if perc >= 1 then
+		if perc > 1 then
 			return swingbar:Hide()
 		else
 			swingstatusbar:SetValue(perc)
@@ -90,7 +89,7 @@ end
 function Swing:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["Swing"])
 
@@ -105,20 +104,17 @@ function Swing:OnEnable()
 	-- fired when autoshot (or autowand) is enabled/disabled
 	self:RegisterEvent("START_AUTOREPEAT_SPELL")
 	self:RegisterEvent("STOP_AUTOREPEAT_SPELL")
-	
+
 	self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-	
+
 	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 	-- slam stuff
 	if playerclass == "WARRIOR" then
 		self:RegisterEvent("UNIT_SPELLCAST_START")
 		self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-		self:RegisterEvent("UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED")
 	end
-	
+
 	self:RegisterEvent("UNIT_ATTACK")
-	self:RegisterEvent("UNIT_ATTACK_SPEED", "UNIT_ATTACK")
-	self:RegisterEvent("UNIT_RANGEDDAMAGE", "UNIT_ATTACK")
 	if not swingbar then
 		swingbar = CreateFrame("Frame", "Quartz3SwingBar", UIParent)
 		swingbar:SetFrameStrata("HIGH")
@@ -127,9 +123,9 @@ function Swing:OnEnable()
 		swingbar:SetMovable(true)
 		swingbar:RegisterForDrag("LeftButton")
 		swingbar:SetClampedToScreen(true)
-		
-		swingstatusbar = CreateFrame("StatusBar", nil, swingbar)
-		
+
+		swingstatusbar = Quartz3:CreateStatusBar(nil, swingbar)
+
 		durationtext = swingstatusbar:CreateFontString(nil, "OVERLAY")
 		remainingtext = swingstatusbar:CreateFontString(nil, "OVERLAY")
 		swingbar:Hide()
@@ -138,135 +134,118 @@ function Swing:OnEnable()
 end
 
 function Swing:OnDisable()
-	swingmode, starttime, duration, slamstart, swordspecproc = nil, nil, nil, nil, nil
 	swingbar:Hide()
 end
 
 function Swing:PLAYER_ENTER_COMBAT()
-	if swingmode == 1 then
-		return
+	local _,_,offhandlow, offhandhigh = UnitDamage("player")
+	if math_abs(offhandlow - offhandhigh) <= 0.1 or playerclass == "DRUID" then
+		swingmode = 0 -- shouldn"t be dual-wielding
 	end
-	swingmode = 0
-end
-
-function Swing:IsOffhandSwing()
-	local mainSpeed, offSpeed = UnitAttackSpeed("player")
-	if not offSpeed or offSpeed == 0 or not starttime or not mainSpeed or mainSpeed == 0 then
-		return false
-	end
-	-- A parry brings the next main-hand swing forward to about 60% of the swing timer.
-	-- An equal-speed off-hand lands earlier than that and must not restart the bar.
-	return (GetTime() - starttime) < (mainSpeed * 0.58)
 end
 
 function Swing:PLAYER_LEAVE_COMBAT()
 	if not swingmode or swingmode == 0 then
 		swingmode = nil
-		starttime, slamstart, swordspecproc = nil, nil, nil
-		swingbar:Hide()
 	end
 end
 
 function Swing:START_AUTOREPEAT_SPELL()
 	swingmode = 1
-	starttime, slamstart, swordspecproc = nil, nil, nil
-	swingbar:Hide()
 end
 
 function Swing:STOP_AUTOREPEAT_SPELL()
 	if not swingmode or swingmode == 1 then
 		swingmode = nil
-		starttime = nil
-		swingbar:Hide()
 	end
 end
 
-function Swing:COMBAT_LOG_EVENT_UNFILTERED(event, timestamp, kind, _, source, _, _, _, dest, _, _, _, ...)
-	if swingmode ~= 0 or (kind ~= "SWING_DAMAGE" and kind ~= "SWING_MISSED" and kind ~= "SPELL_EXTRA_ATTACKS") then return end
-	local me = UnitGUID("player")
-	local first, second = ...
-	if source == me then
-		if kind == "SPELL_EXTRA_ATTACKS" then
-			if first == 12281 or (swordprocname and second == swordprocname) then swordspecproc = true end
-			return
-		end
-		if swordspecproc then
-			swordspecproc = nil
-			return
-		end
-		local offhand = select(10, ...)
-		if kind == "SWING_MISSED" then offhand = second end
-		if offhand == nil then offhand = self:IsOffhandSwing() end
-		if not offhand or offhand == 0 then self:MeleeSwing() end
-	elseif dest == me and kind == "SWING_MISSED" and first == "PARRY" and starttime and duration then
-		local remaining = duration - (GetTime() - starttime)
-		if remaining > duration * 0.2 then
-			starttime = starttime - math.min(duration * 0.4, remaining - duration * 0.2)
-		end
+function Swing:COMBAT_LOG_EVENT_UNFILTERED(_, timestamp, combatevent, hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags, dstGUID, dstName, dstFlags, dstRaidFlags, spellID, spellName)
+	if swingmode ~= 0 then return end
+	if (combatevent == "SWING_DAMAGE" or combatevent == "SWING_MISSED") and (bit_band(srcFlags, COMBATLOG_FILTER_ME) == COMBATLOG_FILTER_ME) then
+		self:MeleeSwing()
+	elseif (combatevent == "SWING_MISSED") and (bit_band(dstFlags, COMBATLOG_FILTER_ME) == COMBATLOG_FILTER_ME) and spellID == "PARRY" and duration then
+		duration = duration * 0.6
 	end
 end
 
-function Swing:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell)
+function Swing:UNIT_SPELLCAST_SUCCEEDED(event, unit, guid, spell)
 	if unit ~= "player" then return end
 	if swingmode == 0 then
-		if resetspells[spell] then
-			self:MeleeSwing()
-		elseif spell == slam and slamstart and starttime then
+		if GetSpellInfo(spell) == slam and slamstart then
 			starttime = starttime + GetTime() - slamstart
 			slamstart = nil
 		end
 	elseif swingmode == 1 then
-		if autoshotname and spell == autoshotname then
+		if GetSpellInfo(spell) == autoshotname then
 			self:Shoot()
 		end
 	end
+	if resetautoshotspells[GetSpellInfo(spell)] then
+		swingmode = 1
+		self:Shoot()
+	end
 end
 
-function Swing:UNIT_SPELLCAST_START(event, unit, spell) 
-	if unit == "player" and swingmode == 0 and starttime and slam and spell == slam then
+function Swing:UNIT_SPELLCAST_START(event, unit, guid, spell)
+	if unit == "player" and GetSpellInfo(spell) == slam then
 		slamstart = GetTime()
 	end
-end 
+end
 
-function Swing:UNIT_SPELLCAST_INTERRUPTED(event, unit, spell) 
-	if unit == "player" and spell == slam and slamstart then 
+function Swing:UNIT_SPELLCAST_INTERRUPTED(event, unit, guid, spell)
+	if unit == "player" and GetSpellInfo(spell) == slam and slamstart then
 		slamstart = nil
-	end 
-end 
-
-local function AttackDuration()
-	if swingmode == 0 then return UnitAttackSpeed("player") end
-	if swingmode == 1 and UnitRangedDamage then return UnitRangedDamage("player") end
+	end
 end
 
 function Swing:UNIT_ATTACK(event, unit)
-	if unit ~= "player" or not swingmode or not starttime then return end
-	local speed = AttackDuration()
-	if not speed or speed <= 0 then return end
-	local now = slamstart or GetTime()
-	starttime = now - (now - starttime) * speed / duration
-	duration = speed
-	durationtext:SetFormattedText("%.1f", duration)
+	if unit == "player" then
+		if not swingmode then
+			return
+		elseif swingmode == 0 then
+			duration = UnitAttackSpeed("player")
+		else
+			duration = UnitRangedDamage("player")
+		end
+		durationtext:SetFormattedText("%.1f", duration)
+	end
 end
 
 function Swing:MeleeSwing()
-	local speed = AttackDuration()
-	if not speed or speed <= 0 then return swingbar:Hide() end
-	duration, starttime, slamstart = speed, GetTime(), nil
-	durationtext:SetFormattedText("%.1f", speed)
-	swingstatusbar:SetValue(0)
+	duration = UnitAttackSpeed("player")
+	if not duration or duration == 0 then
+		duration = nil
+		starttime = nil
+		swingbar:Hide()
+		return
+	end
+
+	durationtext:SetFormattedText("%.1f", duration)
+	starttime = GetTime()
 	swingbar:Show()
-	OnUpdate()
 end
 
-Swing.Shoot = Swing.MeleeSwing
+function Swing:Shoot()
+	duration = UnitRangedDamage("player")
+	if not duration or duration == 0 then
+		duration = nil
+		starttime = nil
+		swingbar:Hide()
+		return
+	end
+
+	durationtext:SetFormattedText("%.1f", duration)
+	starttime = GetTime()
+	swingbar:Show()
+end
 
 function Swing:ApplySettings()
 	db = self.db.profile
 	if swingbar and self:IsEnabled() then
 		swingbar:ClearAllPoints()
 		swingbar:SetHeight(db.swingheight)
-		swingbar_width = Player.db.profile.w
+		swingbar_width = Player.Bar:GetWidth() - 8
 		swingbar:SetWidth(swingbar_width)
 		swingbar:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
 		swingbar:SetBackdropColor(0,0,0)
@@ -280,14 +259,12 @@ function Swing:ApplySettings()
 		else -- L["Free"]
 			swingbar:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.x, db.y)
 		end
-		
+
 		swingstatusbar:SetAllPoints(swingbar)
 		swingstatusbar:SetStatusBarTexture(media:Fetch("statusbar", Player.db.profile.texture))
-		swingstatusbar:GetStatusBarTexture():SetHorizTile(false)
-		swingstatusbar:GetStatusBarTexture():SetVertTile(false)
 		swingstatusbar:SetStatusBarColor(unpack(db.barcolor))
 		swingstatusbar:SetMinMaxValues(0, 1)
-		
+
 		if db.durationtext then
 			durationtext:Show()
 			durationtext:ClearAllPoints()
@@ -302,7 +279,7 @@ function Swing:ApplySettings()
 		durationtext:SetTextColor(1,1,1)
 		durationtext:SetNonSpaceWrap(false)
 		durationtext:SetWidth(swingbar_width)
-		
+
 		if db.remainingtext then
 			remainingtext:Show()
 			remainingtext:ClearAllPoints()
@@ -332,7 +309,7 @@ do
 		db.y = swingbar:GetBottom()
 		swingbar:StopMovingOrSizing()
 	end
-	
+
 	local function setOpt(info, value)
 		db[info[#info]] = value
 		Swing:ApplySettings()
@@ -341,7 +318,7 @@ do
 	local function getOpt(info)
 		return db[info[#info]]
 	end
-	
+
 	local function getColor(info)
 		return unpack(getOpt(info))
 	end
@@ -349,7 +326,7 @@ do
 	local function setColor(info, r, g, b, a)
 		setOpt(info, {r, g, b, a})
 	end
-	
+
 	local options
 	function getOptions()
 		options = options or {

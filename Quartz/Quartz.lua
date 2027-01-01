@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -21,13 +21,16 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 local media = LibStub("LibSharedMedia-3.0")
 local db
 
+local WoW10 = select(4, GetBuildInfo()) >= 100000
+
 ----------------------------
 -- Upvalues
+-- GLOBALS: LibStub, QuartzDB
 local type, pairs, tonumber = type, pairs, tonumber
 
 local defaults = {
 	profile = {
-		modules = { ["*"] = true },
+		modules = { ["*"] = true, ["EnemyCasts"] = false },
 		hidesamwise = true,
 		sparkcolor = {1, 1, 1, 0.5},
 		spelltextcolor = {1, 1, 1},
@@ -51,6 +54,7 @@ media:Register("statusbar", "LiteStep", "Interface\\AddOns\\Quartz\\textures\\Li
 media:Register("statusbar", "Rocks", "Interface\\AddOns\\Quartz\\textures\\Rocks")
 media:Register("statusbar", "Runes", "Interface\\AddOns\\Quartz\\textures\\Runes")
 media:Register("statusbar", "Xeon", "Interface\\AddOns\\Quartz\\textures\\Xeon")
+media:Register("statusbar", "Minimalist", "Interface\\AddOns\\Quartz\\textures\\Minimalist")
 media:Register("border", "Tooltip enlarged", "Interface\\AddOns\\Quartz\\textures\\Tooltip-BigBorder")
 
 function Quartz3:OnInitialize()
@@ -61,6 +65,14 @@ function Quartz3:OnInitialize()
 end
 
 function Quartz3:OnEnable()
+	if QuartzDB then
+		QuartzDB = nil
+		LibStub("AceTimer-3.0").ScheduleTimer(self, function()
+			self:Print(L["Congratulations! You've just upgraded Quartz from the old Ace2-based version to the new Ace3 version!"])
+			self:Print(L["Sadly, this also means your configuration was lost. You'll have to reconfigure Quartz using the new options integrated into the Interface Options Panel, quickly accessible with /quartz"])
+			self:Print(L["Sorry for the inconvenience, and thanks for using Quartz!"])
+		end, 1)
+	end
 	self.db.RegisterCallback(self, "OnProfileChanged", "ApplySettings")
 	self.db.RegisterCallback(self, "OnProfileCopied", "ApplySettings")
 	self.db.RegisterCallback(self, "OnProfileReset", "ApplySettings")
@@ -128,6 +140,7 @@ function Quartz3:ShowUnlockDialog()
 		f:SetFrameStrata("DIALOG")
 		f:SetToplevel(true)
 		f:EnableMouse(true)
+		f:SetMovable(true)
 		f:SetClampedToScreen(true)
 		f:SetWidth(360)
 		f:SetHeight(110)
@@ -141,23 +154,24 @@ function Quartz3:ShowUnlockDialog()
 		}
 		f:SetPoint("TOP", 0, -50)
 		f:Hide()
-		f:SetScript("OnShow", function() PlaySound("igMainMenuOption") end)
-		f:SetScript("OnHide", function() PlaySound("gsTitleOptionExit") end)
+		f:SetScript('OnShow', function() PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION or 'igMainMenuOption') end)
+		f:SetScript('OnHide', function() PlaySound(SOUNDKIT and SOUNDKIT.GS_TITLE_OPTION_EXIT or 'gsTitleOptionExit') end)
 
-		local tr = f:CreateTitleRegion()
-		tr:SetAllPoints(f)
+		f:RegisterForDrag('LeftButton')
+		f:SetScript('OnDragStart', function(frame) frame:StartMoving() end)
+		f:SetScript('OnDragStop', function(frame) frame:StopMovingOrSizing() end)
 
 		local header = f:CreateTexture(nil, "ARTWORK")
 		header:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
 		header:SetWidth(256); header:SetHeight(64)
 		header:SetPoint("TOP", 0, 12)
 
-		local title = f:CreateFontString(nil, "ARTWORK")
+		local title = f:CreateFontString("ARTWORK")
 		title:SetFontObject("GameFontNormal")
 		title:SetPoint("TOP", header, "TOP", 0, -14)
 		title:SetText(L["Quartz3"])
 
-		local desc = f:CreateFontString(nil, "ARTWORK")
+		local desc = f:CreateFontString("ARTWORK")
 		desc:SetFontObject("GameFontHighlight")
 		desc:SetJustifyV("TOP")
 		desc:SetJustifyH("LEFT")
@@ -165,10 +179,11 @@ function Quartz3:ShowUnlockDialog()
 		desc:SetPoint("BOTTOMRIGHT", -18, 48)
 		desc:SetText(L["Bars unlocked. Move them now and click Lock when you are done."])
 
-		local lockBars = CreateFrame("Button", "Quartz3UnlockDialogLock", f, "OptionsButtonTemplate")
-		lockBars:SetText(L["Lock"])
+		local lockBars = CreateFrame("CheckButton", "Quartz3UnlockDialogLock", f, WoW10 and "UIPanelButtonTemplate" or "OptionsButtonTemplate")
+		lockBars:SetWidth(150)
+		_G[lockBars:GetName() .. "Text"]:SetText(L["Lock"])
 
-		lockBars:SetScript("OnClick", function(self)
+		lockBars:SetScript("OnClick", function(frame)
 			Quartz3:Lock()
 			LibStub("AceConfigRegistry-3.0"):NotifyChange("Quartz3")
 		end)
@@ -188,18 +203,18 @@ local copyExclude = {
 
 function Quartz3:CopySettings(from, to)
 	for k,v in pairs(from) do
-		if to[k] ~= nil and not copyExclude[k] then
-			if type(v) == "table" and type(to[k]) == "table" then
-				self:CopySettings(v, to[k])
-			elseif type(v) ~= "table" then
-				to[k] = v
-			end
+		if to[k] and not copyExclude[k] and type(v) ~= "table" then
+			to[k] = v
 		end
 	end
 end
 
 function Quartz3:GetModuleEnabled(module)
-	return db.modules[module]
+	local enabled = db.modules[module]
+	if enabled == nil then
+		enabled = db.modules["*"]
+	end
+	return enabled
 end
 
 function Quartz3:SetModuleEnabled(module, value)
@@ -219,7 +234,7 @@ function Quartz3:Merge(source, target)
 	for k,v in pairs(source) do
 		if type(v) == "table" then
 			target[k] = self:Merge(v, target[k])
-		elseif target[k] == nil then
+		elseif not target[k] then
 			target[k] = v
 		end
 	end
@@ -236,31 +251,5 @@ function Quartz3.Util.TimeFormat(num, isCastTime)
 		return "%d:%02d", num / 60, num % 60
 	else
 		return "%d:%02d", num / 3600, (num % 3600) / 60
-	end
-end
-
-do
-	local numerals = { -- 25"s enough for now, I think?
-		"I", "II", "III", "IV", "V",
-		"VI", "VII", "VIII", "IX", "X",
-		"XI", "XII", "XIII", "XIV", "XV",
-		"XVI", "XVII", "XVIII", "XIX", "XX",
-		"XXI", "XXII", "XXIII", "XXIV", "XXV",
-	}
-	function Quartz3.Util.ConvertRankToRomanNumeral(rank, style)
-		local mask, arg = nil, nil
-		local number = tonumber(tostring(rank):match(L["Rank (%d+)"]))
-		if number and number > 0 then
-			if style == "number" then
-				mask, arg = "%s %d", number
-			elseif style == "full" then
-				mask, arg = "%s (%s)", rank
-			elseif style == "roman" then
-				mask, arg = "%s %s", numerals[number] or tostring(number)
-			else -- full roman
-				mask, arg = "%s (%s)", L["Rank %s"]:format(numerals[number] or tostring(number))
-			end
-		end
-		return mask, arg
 	end
 end

@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -31,7 +31,7 @@ local lsmlist = AceGUIWidgetLSMlists
 local GetTime = GetTime
 local unpack = unpack
 
-local lagbox, lagtext, db, timeDiff, sendTime, alignoutside, sentSpell, sentID
+local lagbox, lagtext, db, timeDiff, lastCastChangeTime, sendTime, alignoutside
 
 local getOptions
 
@@ -45,10 +45,10 @@ local defaults = {
 		lagtextcolor = {0.7, 0.7, 0.7, 0.8},
 		lagtextalignment = "center", -- L["Left"], L["Right"]
 		lagtextposition = "bottom", --L["Top"], L["Above"], L["Below"]
-		
-		-- With "embed", the lag indicator is placed on the left hand side of the bar instead of right for normal casting 
+
+		-- With "embed", the lag indicator is placed on the left hand side of the bar instead of right for normal casting
 		-- and the castbar time is shifted so that the end of the time accounting for lag lines up with the right hand side of the castbar
-		-- For channeled spells, the lag indicator is shown on the right, and the cast bar is adjusted down from there 
+		-- For channeled spells, the lag indicator is shown on the right, and the cast bar is adjusted down from there
 		-- lagpadding is applied only if lagembed is enabled
 		lagembed = false,
 		lagpadding = 0.0,
@@ -58,21 +58,20 @@ local defaults = {
 function Latency:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["Latency"])
 end
 
 function Latency:OnEnable()
-	self:RawHook(Player, "UNIT_SPELLCAST_START")
-	self:RawHook(Player, "UNIT_SPELLCAST_DELAYED")
-	
+	self:RawHook(Player, "UNIT_SPELLCAST_START", nil, true)
+	self:RawHook(Player, "UNIT_SPELLCAST_DELAYED", nil, true)
+
+	self:RegisterEvent("CURRENT_SPELL_CAST_CHANGED")
 	self:RegisterEvent("UNIT_SPELLCAST_SENT")
 	self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
-	self:RegisterEvent("UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED")
-	self:RegisterEvent("UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED")
 	self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(_, mtype, override)
+	media.RegisterCallback(self, "LibSharedMedia_SetGlobal", function(mtype, override)
 		if mtype == "statusbar" then
 			lagbox:SetTexture(media:Fetch("statusbar", override))
 		end
@@ -83,49 +82,45 @@ function Latency:OnEnable()
 		self.lagbox = lagbox
 		self.lagtext = lagtext
 	end
-	lagbox:Hide()
-	lagtext:Hide()
 	self:ApplySettings()
 end
 
 function Latency:OnDisable()
-	sendTime, timeDiff, sentSpell, sentID = nil, nil, nil, nil
 	media.UnregisterCallback(self, "LibSharedMedia_SetGlobal")
 	lagbox:Hide()
 	lagtext:Hide()
 end
 
-function Latency:UNIT_SPELLCAST_SENT(event, unit, spell, _, _, lineID)
+function Latency:CURRENT_SPELL_CAST_CHANGED(event)
+	lastCastChangeTime = GetTime()
+end
+
+function Latency:UNIT_SPELLCAST_SENT(event, unit)
 	if unit ~= "player" and unit ~= "vehicle" then
 		return
 	end
-	sendTime, sentSpell, sentID = GetTime(), spell, lineID
+	sendTime = lastCastChangeTime
+	lastCastChangeTime = nil
 end
 
-function Latency:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell, _, lineID)
-	if unit ~= "player" and unit ~= "vehicle" then return end
-	if lineID and sentID and lineID ~= sentID then return end
-	if sentSpell and spell ~= sentSpell then return end
-	sendTime, sentSpell, sentID = nil, nil, nil
+function Latency:UNIT_SPELLCAST_SUCCEEDED(event, unit)
+	if unit ~= "player" and unit ~= "vehicle" then
+		return
+	end
+	sendTime = nil
 end
 
-function Latency:UNIT_SPELLCAST_START(object, bar, unit)
-	self.hooks[object].UNIT_SPELLCAST_START(object, bar, unit)
-	
-	lagbox:Hide()
-	lagtext:Hide()
-	timeDiff = nil
+function Latency:UNIT_SPELLCAST_START(object, bar, unit, guid, spellID)
+	self.hooks[object].UNIT_SPELLCAST_START(object, bar, unit, guid, spellID)
+
 	local startTime, endTime = bar.startTime, bar.endTime
-	local sent = sendTime
-	if sentSpell and bar.spell ~= sentSpell then sent = nil end
-	if sentID and bar.castID and sentID ~= 0 and bar.castID ~= 0 and sentID ~= bar.castID then sent = nil end
-	sendTime, sentSpell, sentID = nil, nil, nil
-	if not sent or not endTime or bar.isTradeSkill then return end
+	if not sendTime or not endTime then return end
+
+	timeDiff = GetTime() - sendTime
 	local castlength = endTime - startTime
-	if castlength <= 0 or GetTime() - sent > castlength then return end
-	timeDiff = math.max(0, GetTime() - sent)
+	timeDiff = timeDiff > castlength and castlength or timeDiff
 	local perc = timeDiff / castlength
-	
+
 	lagbox:ClearAllPoints()
 	local side
 	if db.lagembed then
@@ -136,7 +131,7 @@ function Latency:UNIT_SPELLCAST_START(object, bar, unit)
 			side = "RIGHT"
 			lagbox:SetTexCoord(1-perc,1,0,1)
 		end
-		
+
 		startTime = startTime - timeDiff + db.lagpadding
 		bar.startTime = startTime
 		endTime = endTime - timeDiff + db.lagpadding
@@ -153,8 +148,8 @@ function Latency:UNIT_SPELLCAST_START(object, bar, unit)
 	lagbox:SetDrawLayer(side == "LEFT" and "OVERLAY" or "BACKGROUND")
 	lagbox:SetPoint(side, Player.Bar.Bar, side)
 	lagbox:SetWidth(Player.Bar.Bar:GetWidth() * perc)
-	lagbox:Show()
-	
+	lagbox:SetShown(perc > 0)
+
 	if db.lagtext then
 		if alignoutside then
 			lagtext:SetJustifyH(side)
@@ -185,6 +180,9 @@ function Latency:UNIT_SPELLCAST_START(object, bar, unit)
 	else
 		lagtext:Hide()
 	end
+
+	-- after using it, clear it, or we might end up with a spell with a much too high latency
+	sendTime = nil
 end
 
 function Latency:UNIT_SPELLCAST_DELAYED(object, bar, unit)
@@ -198,13 +196,10 @@ function Latency:UNIT_SPELLCAST_DELAYED(object, bar, unit)
 	end
 end
 
-function Latency:UNIT_SPELLCAST_INTERRUPTED(event, unit, spell, _, lineID)
+function Latency:UNIT_SPELLCAST_INTERRUPTED(event, unit)
 	if unit ~= "player" and unit ~= "vehicle" then
 		return
 	end
-	self:UNIT_SPELLCAST_SUCCEEDED(event, unit, spell, nil, lineID)
-	if lineID and Player.Bar.castID and lineID ~= Player.Bar.castID then return end
-	timeDiff = nil
 	lagbox:Hide()
 	lagtext:Hide()
 end
@@ -212,17 +207,17 @@ end
 function Latency:ApplySettings()
 	db = self.db.profile
 	if lagbox and self:IsEnabled() then
-		lagbox:SetHeight(Player.db.profile.h)
+		lagbox:SetHeight(Player.Bar.Bar:GetHeight())
 		lagbox:SetTexture(media:Fetch("statusbar", Player.db.profile.texture))
 		lagbox:SetAlpha(db.lagalpha)
 		lagbox:SetVertexColor(unpack(db.lagcolor))
-		
+
 		lagtext:SetFont(media:Fetch("font", db.lagfont), db.lagfontsize)
 		lagtext:SetShadowColor( 0, 0, 0, 1)
 		lagtext:SetShadowOffset( 0.8, -0.8 )
 		lagtext:SetTextColor(unpack(db.lagtextcolor))
 		lagtext:SetNonSpaceWrap(false)
-		
+
 		local lagtextposition = db.lagtextposition
 		local point, relpoint
 		if lagtextposition == "bottom" then

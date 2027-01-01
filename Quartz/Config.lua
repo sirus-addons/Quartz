@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -19,6 +19,7 @@
 local Quartz3 = LibStub("AceAddon-3.0"):GetAddon("Quartz3")
 local L = LibStub("AceLocale-3.0"):GetLocale("Quartz3")
 local media = LibStub("LibSharedMedia-3.0")
+local LibDualSpec = LibStub("LibDualSpec-1.0", true)
 
 ----------------------------
 -- Upvalues
@@ -28,20 +29,20 @@ local pairs, unpack, type = pairs, unpack, type
 local getOpt, setOpt, getColor, setColor
 do
 	function getOpt(info)
-		local key = info[#info] 
+		local key = info[#info]
 		return Quartz3.db.profile[key]
 	end
-	
+
 	function setOpt(info, value)
 		local key = info[#info]
 		Quartz3.db.profile[key] = value
 		Quartz3:ApplySettings()
 	end
-	
+
 	function getColor(info)
 		return unpack(getOpt(info))
 	end
-	
+
 	function setColor(info, r, g, b, a)
 		setOpt(info, {r, g, b, a})
 	end
@@ -193,8 +194,20 @@ end
 
 function Quartz3:ChatCommand(input)
 	if not input or input:trim() == "" then
-		if not SettingsPanel then InterfaceOptionsFrame_OpenToCategory(Quartz3.optFrames.Profiles) end
-		InterfaceOptionsFrame_OpenToCategory(Quartz3.optFrames.Quartz3)
+		local frames = self.optFrames or {}
+		if frames.Profiles or frames.Quartz3 then
+			if frames.Profiles then
+				pcall(InterfaceOptionsFrame_OpenToCategory, frames.Profiles)
+			end
+			if frames.Quartz3 then
+				pcall(InterfaceOptionsFrame_OpenToCategory, frames.Quartz3)
+			end
+		else
+			local dialog = LibStub("AceConfigDialog-3.0", true)
+			if dialog then
+				pcall(dialog.Open, dialog, "Quartz3")
+			end
+		end
 	else
 		LibStub("AceConfigCmd-3.0").HandleCommand(Quartz3, "quartz", "Quartz3", input)
 	end
@@ -203,13 +216,25 @@ end
 function Quartz3:SetupOptions()
 	self.optFrames = {}
 	LibStub("AceConfigRegistry-3.0"):RegisterOptionsTable("Quartz3", getOptions)
-	self.optFrames.Quartz3 = LibStub("AceConfigDialog-3.0"):AddToBlizOptions("Quartz3", "Quartz 3", nil, "general")
-	self:RegisterModuleOptions("Profiles", LibStub("AceDBOptions-3.0"):GetOptionsTable(self.db), "Profiles")
+	-- AddToBlizOptions calls InterfaceOptions_AddCategory, which routes into the
+	-- client's Settings backend; that can be unavailable (SettingsInbound nil).
+	-- Options registration must not abort init -- the cast bars do not need it.
+	local ok, frame = pcall(function() return LibStub("AceConfigDialog-3.0"):AddToBlizOptions("Quartz3", "Quartz 3", nil, "general") end)
+	self.optFrames.Quartz3 = ok and frame or nil
 	self:RegisterChatCommand("quartz", "ChatCommand")
 	self:RegisterChatCommand("q3", "ChatCommand")
+
+	local profileOptions = LibStub("AceDBOptions-3.0"):GetOptionsTable(self.db)
+	if LibDualSpec then
+		LibDualSpec:EnhanceDatabase(self.db, "Quartz3")
+		LibDualSpec:EnhanceOptions(profileOptions, self.db)
+	end
+
+	self:RegisterModuleOptions("Profiles", profileOptions, "Profiles")
 end
 
 function Quartz3:RegisterModuleOptions(name, optTable, displayName)
 	moduleOptions[name] = optTable
-	self.optFrames[name] = LibStub("AceConfigDialog-3.0"):AddToBlizOptions("Quartz3", displayName or name, "Quartz 3", name)
+	local ok, frame = pcall(function() return LibStub("AceConfigDialog-3.0"):AddToBlizOptions("Quartz3", displayName or name, "Quartz 3", name) end)
+	self.optFrames[name] = ok and frame or nil
 end

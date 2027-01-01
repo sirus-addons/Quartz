@@ -1,6 +1,6 @@
 --[[
 	Copyright (C) 2006-2007 Nymbia
-	Copyright (C) 2010 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
+	Copyright (C) 2010-2017 Hendrik "Nevcairiel" Leppkes < h.leppkes@gmail.com >
 
 	This program is free software; you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
@@ -40,7 +40,7 @@ local defaults = {
 function Interrupt:OnInitialize()
 	self.db = Quartz3.db:RegisterNamespace(MODNAME, defaults)
 	db = self.db.profile
-	
+
 	self:SetEnabledState(Quartz3:GetModuleEnabled(MODNAME))
 	Quartz3:RegisterModuleOptions(MODNAME, getOptions, L["Interrupt"])
 end
@@ -53,14 +53,12 @@ function Interrupt:ApplySettings()
 	db = self.db.profile
 end
 
-function Interrupt:COMBAT_LOG_EVENT_UNFILTERED(event, timestamp, combatEvent, _, _, sourceName, _, _, destID, _, _, _, _, _, _, _, interruptedSpell)
-	if combatEvent ~= "SPELL_INTERRUPT" or not Quartz3:GetModuleEnabled("Player") then return end
-	local bar = Player.Bar
-	if destID ~= UnitGUID(bar.unit) or not bar:IsShown() or not bar.spell or (interruptedSpell and interruptedSpell ~= bar.spell) then return end
-	bar:UNIT_SPELLCAST_INTERRUPTED("UNIT_SPELLCAST_INTERRUPTED", "player", interruptedSpell)
-	bar.Text:SetFormattedText(L["INTERRUPTED (%s)"], strupper(sourceName or UNKNOWN))
-	bar.Bar:SetStatusBarColor(unpack(db.interruptcolor))
-	bar.stopTime = GetTime()
+function Interrupt:COMBAT_LOG_EVENT_UNFILTERED(_, timestamp, combatEvent, _, _, sourceName, _, _, _, _, destFlags)
+	if combatEvent == "SPELL_INTERRUPT" and destFlags == 0x511 then
+		Player.Bar.Text:SetFormattedText(L["INTERRUPTED (%s)"], (sourceName or UNKNOWN):upper())
+		Player.Bar.Bar:SetStatusBarColor(unpack(db.interruptcolor))
+		Player.Bar.stopTime = GetTime()
+	end
 end
 
 do
